@@ -26,14 +26,14 @@
 //! The print setup's names and defaults follow RFC 0023's FDM profile.
 
 use serde_json::Value;
-use solidcraft_kernel::api::record::{Plane, Region2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::{Plane, Region2, Vec2, Vec3};
 
 use super::CommandSpec;
 use crate::params::bad;
 use crate::schema::print_through::{
-    FixAction, PrintThrough, PrintThroughFinding, PrintThroughFix, PrintThroughKind as Kind, PrintThroughNumbers, PrintThroughParams, PrintThroughSeverity as Severity,
-    PrintThroughSummary,
+    FixAction, PrintThrough, PrintThroughFinding, PrintThroughFix, PrintThroughKind as Kind, PrintThroughNumbers, PrintThroughParams,
+    PrintThroughSeverity as Severity, PrintThroughSummary,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Session, kernel};
@@ -319,7 +319,12 @@ fn layer_findings(
         }
         found.push(n);
         let kind = if n.min_width < w - TOL { Kind::DroppedWall } else { Kind::NarrowWall };
-        let numbers = PrintThroughNumbers { width_mm: Some(n.min_width), wall_pairs: Some(n.min_width / (2.0 * w)), length_mm: Some(n.length), ..Default::default() };
+        let numbers = PrintThroughNumbers {
+            width_mm: Some(n.min_width),
+            wall_pairs: Some(n.min_width / (2.0 * w)),
+            length_mm: Some(n.length),
+            ..Default::default()
+        };
         push(kind, n.region, n.loop_index, n.at, n.min_width, numbers);
     }
     // skins of one thickness that are not a whole number of wall pairs
@@ -331,7 +336,8 @@ fn layer_findings(
         found.push(n);
         let pairs = n.min_width / (2.0 * w);
         if (pairs - pairs.round()).abs() * 2.0 * w > BEAD_SLACK * w {
-            let numbers = PrintThroughNumbers { width_mm: Some(n.min_width), wall_pairs: Some(pairs), length_mm: Some(n.length), ..Default::default() };
+            let numbers =
+                PrintThroughNumbers { width_mm: Some(n.min_width), wall_pairs: Some(pairs), length_mm: Some(n.length), ..Default::default() };
             push(Kind::OpenCentreBead, n.region, n.loop_index, n.at, n.min_width, numbers);
         }
     }
@@ -360,7 +366,13 @@ fn layer_findings(
         for r in kernel::reach_beyond(regions, lower, most, step, TOL).map_err(fail)? {
             let angle = (r.distance / rise).atan().to_degrees();
             let material_step = (*below_area > 0.0).then(|| (area - below_area) / below_area);
-            let numbers = PrintThroughNumbers { reach_mm: Some(r.distance), start_angle_deg: Some(angle), material_step, length_mm: Some(r.length), ..Default::default() };
+            let numbers = PrintThroughNumbers {
+                reach_mm: Some(r.distance),
+                start_angle_deg: Some(angle),
+                material_step,
+                length_mm: Some(r.length),
+                ..Default::default()
+            };
             push(Kind::AbruptStart, r.region, r.loop_index, r.at, r.distance, numbers);
         }
     }
@@ -378,7 +390,7 @@ fn twin(found: &[kernel::Narrow], n: &kernel::Narrow, w: f64) -> bool {
 /// layer when that layer has one of the same kind on the same loop of the same region of the same
 /// body, its number within a quarter of a line width; the group keeps its worst layer.
 fn join_layers(mut seen: Vec<Seen>, w: f64) -> Vec<Group> {
-    seen.sort_by(|a, b| a.layer.cmp(&b.layer));
+    seen.sort_by_key(|s| s.layer);
     let mut groups: Vec<Group> = Vec::new();
     for f in seen {
         let open = groups.iter_mut().rev().find(|g| {
@@ -419,17 +431,38 @@ fn card(g: Group, body: String, plane: &Plane, rules: Rules) -> PrintThroughFind
     let (noticed, fix) = match f.kind {
         Kind::DroppedWall => (
             format!("This material is {} mm wide, under one {} mm line: the slicer may drop it or fold it.", mm(f.value), mm(w)),
-            PrintThroughFix { action: FixAction::Thicken, text: format!("Thicken it to at least {} mm (two lines), or remove it.", mm(2.0 * w)), target_mm: Some(2.0 * w), taper_deg: None, fade_mm: None },
+            PrintThroughFix {
+                action: FixAction::Thicken,
+                text: format!("Thicken it to at least {} mm (two lines), or remove it.", mm(2.0 * w)),
+                target_mm: Some(2.0 * w),
+                taper_deg: None,
+                fade_mm: None,
+            },
         ),
         Kind::NarrowWall => (
-            format!("This material is {} mm wide, under two {} mm lines: the outer wall opens into separate paths and shows on the skin.", mm(f.value), mm(w)),
-            PrintThroughFix { action: FixAction::Thicken, text: format!("Thicken it to {} mm (two lines).", mm(2.0 * w)), target_mm: Some(2.0 * w), taper_deg: None, fade_mm: None },
+            format!(
+                "This material is {} mm wide, under two {} mm lines: the outer wall opens into separate paths and shows on the skin.",
+                mm(f.value),
+                mm(w)
+            ),
+            PrintThroughFix {
+                action: FixAction::Thicken,
+                text: format!("Thicken it to {} mm (two lines).", mm(2.0 * w)),
+                target_mm: Some(2.0 * w),
+                taper_deg: None,
+                fade_mm: None,
+            },
         ),
         Kind::OpenCentreBead => {
             // up to the next whole pair: thinning a skin to the pair below weakens it
             let pairs = (n.wall_pairs.unwrap_or(1.0) - 1e-9).ceil().max(1.0);
             (
-                format!("This skin is {} mm thick, {:.2} wall pairs of {} mm: the walls leave an open bead down its middle.", mm(f.value), n.wall_pairs.unwrap_or(0.0), mm(2.0 * w)),
+                format!(
+                    "This skin is {} mm thick, {:.2} wall pairs of {} mm: the walls leave an open bead down its middle.",
+                    mm(f.value),
+                    n.wall_pairs.unwrap_or(0.0),
+                    mm(2.0 * w)
+                ),
                 PrintThroughFix {
                     action: FixAction::WholeWalls,
                     text: format!("Thicken it to the next whole number of wall pairs: {} mm.", mm(pairs * 2.0 * w)),
@@ -441,13 +474,27 @@ fn card(g: Group, body: String, plane: &Plane, rules: Rules) -> PrintThroughFind
         }
         Kind::FusedGap => (
             format!("These two walls are {} mm apart, under {} mm: the slicer fuses them into one.", mm(f.value), mm(rules.fuse)),
-            PrintThroughFix { action: FixAction::StandOff, text: format!("If they should stay apart, separate them by at least {} mm (one line); if not, join them.", mm(w)), target_mm: Some(w), taper_deg: None, fade_mm: None },
+            PrintThroughFix {
+                action: FixAction::StandOff,
+                text: format!("If they should stay apart, separate them by at least {} mm (one line); if not, join them.", mm(w)),
+                target_mm: Some(w),
+                taper_deg: None,
+                fade_mm: None,
+            },
         ),
         Kind::AmbiguousGap => (
-            format!("These two walls are {} mm apart, under one {} mm line: their beads nearly touch, so they may or may not fuse.", mm(f.value), mm(w)),
+            format!(
+                "These two walls are {} mm apart, under one {} mm line: their beads nearly touch, so they may or may not fuse.",
+                mm(f.value),
+                mm(w)
+            ),
             PrintThroughFix {
                 action: FixAction::FuseOrSeparate,
-                text: format!("Fuse them, or separate them by at least {} mm. A cosmetic skin over a pad needs at least {} mm and a slit of 0.2 to 0.4 mm.", mm(w), mm(2.0 * w)),
+                text: format!(
+                    "Fuse them, or separate them by at least {} mm. A cosmetic skin over a pad needs at least {} mm and a slit of 0.2 to 0.4 mm.",
+                    mm(w),
+                    mm(2.0 * w)
+                ),
                 target_mm: Some(w),
                 taper_deg: None,
                 fade_mm: None,
@@ -473,7 +520,13 @@ fn card(g: Group, body: String, plane: &Plane, rules: Rules) -> PrintThroughFind
         }
         Kind::StartsInAir => (
             format!("This island starts {} mm above the bed with nothing under it.", mm(f.level)),
-            PrintThroughFix { action: FixAction::TaperOrFade, text: "Taper it down to the skin 30 to 45°, or give it a support.".into(), target_mm: None, taper_deg: Some(TAPER), fade_mm: None },
+            PrintThroughFix {
+                action: FixAction::TaperOrFade,
+                text: "Taper it down to the skin 30 to 45°, or give it a support.".into(),
+                target_mm: None,
+                taper_deg: Some(TAPER),
+                fade_mm: None,
+            },
         ),
         Kind::FeatheredTaper => (
             format!("This taper is {:.0}°, sharper than {:.0}°: its tip prints as feathered slivers.", f.value, rules.sliver_deg),
