@@ -54,6 +54,21 @@ pub enum JumpKind {
     Islands,
 }
 
+/// How the thinnest wall of a layer prints as beads of the line width `w`, the rule typical for
+/// slicers with variable-width walls: two beads stretch to fill a wall from about 1.7 w to 2.8 w;
+/// past that the count is the thickness over `w`, rounded, and an even count closes while an odd
+/// one leaves an open bead or gap fill down the middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BeadHint {
+    /// Two beads, or an even count: the wall closes cleanly.
+    Clean,
+    /// An odd count of three or more: an open bead or gap fill down the middle.
+    OddBeads,
+    /// Under about 1.7 w: too thin for two beads; gap fill, or an open wall.
+    TooThin,
+}
+
 /// One print layer, measured on the exact section at the middle of its band.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Layer {
@@ -75,6 +90,16 @@ pub struct Layer {
     /// passes round every loop plus the fill (the area times `infill` over the line width). Not
     /// seconds: speeds, travel and acceleration are left out.
     pub relative_time: f64,
+    /// The thinnest wall of the section, in mm across the layer (a leaning skin is read across
+    /// its section, thicker than square to its faces), when one is under 8 line widths.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinnest_wall_mm: Option<f64>,
+    /// The beads that wall prints as ([`BeadHint`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beads: Option<u32>,
+    /// Whether that wall closes cleanly.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bead_hint: Option<BeadHint>,
 }
 
 /// A jump between a layer and the one below it.

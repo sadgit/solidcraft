@@ -15,7 +15,7 @@ use solidcraft_kernel::api::record::{Plane, Vec3};
 
 use super::CommandSpec;
 use crate::params::bad;
-use crate::schema::print_layers::{BodyLayers, IslandStartReport, Jump, JumpKind, Layer, PrintLayers, PrintLayersParams};
+use crate::schema::print_layers::{BeadHint, BodyLayers, IslandStartReport, Jump, JumpKind, Layer, PrintLayers, PrintLayersParams};
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Session, kernel};
 
@@ -34,6 +34,14 @@ const LINE: (f64, f64, f64) = (0.4, 0.05, 10.0);
 const WALLS: (u32, u32, u32) = (2, 1, 20);
 const INFILL: (f64, f64, f64) = (0.15, 0.0, 1.0);
 const JUMP: (f64, f64, f64) = (0.25, 0.01, 100.0);
+/// Walls up to this many line widths thick are read for their beads.
+const BEAD_LINES: f64 = 8.0;
+/// Where along a wall its thickness is read, in line widths.
+const BEAD_STEP: f64 = 0.25;
+/// Two beads fill a wall from this many line widths ...
+const TWO_BEADS_FROM: f64 = 1.7;
+/// ... up to this many.
+const TWO_BEADS_TO: f64 = 2.8;
 
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Print Layers", crate::checked!("inspect.layers", print_layers))
     .icon("measure")
@@ -45,11 +53,14 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Print Layers", cr
         "body?: name (default every visible solid body, each on its own); print_direction?: X, Y, Z or [x,y,z] (default +Z); \
          layer_height_mm?: 0.01…10 (default 0.2); line_width_mm?: 0.05…10 (default 0.4); walls?: 1…20 (default 2); infill?: 0…1 (default 0.15); \
          jump_ratio?: 0.01…100 (default 0.25) → print_direction, layer_height_mm, line_width_mm, walls, infill, jump_ratio, \
-         bodies: [{body, span_mm, layers: [{index, level_mm, band_mm, area_mm2, perimeter_mm, islands, loops, relative_time}], \
+         bodies: [{body, span_mm, layers: [{index, level_mm, band_mm, area_mm2, perimeter_mm, islands, loops, relative_time, \
+         thinnest_wall_mm?, beads?, bead_hint?: clean | odd_beads | too_thin}], \
          island_starts: [{layer, level_mm, level_bound_mm, location, on_bed}], jumps: [{layer, kind: area_increase | area_decrease | \
          time_increase | time_decrease | islands, from, to, ratio}], total_relative_time, max_area_mm2, max_islands}]. \
          Each layer is the exact section at the middle of its band, the bands whole layer heights from the body's lowest point. \
-         relative_time is extrusion path length in mm (walls × perimeter + area × infill / line width): relative, not seconds",
+         relative_time is extrusion path length in mm (walls × perimeter + area × infill / line width): relative, not seconds. \
+         The bead hint reads the thinnest wall under 8 line widths w: two beads from 1.7 w to 2.8 w, else the thickness over w \
+         rounded, an odd count leaving an open bead (typical for slicers with variable-width walls)",
     )];
 
 /// `given` within `[lo, hi]`, or the default.
@@ -66,6 +77,21 @@ fn setting(name: &str, given: Option<f64>, (default, lo, hi): (f64, f64, f64)) -
 /// fill: a relative estimate, kept simple so layers compare.
 fn relative_time(perimeter: f64, area: f64, walls: u32, infill: f64, line: f64) -> f64 {
     f64::from(walls) * perimeter + area * infill / line
+}
+
+/// The beads a wall `t` thick prints as with lines `w` wide, and whether it closes: the rule
+/// typical for slicers with variable-width walls ([`BeadHint`]).
+pub(super) fn beads(t: f64, w: f64) -> (u32, BeadHint) {
+    let lines = t / w;
+    if lines < TWO_BEADS_FROM - 1e-9 {
+        return (if lines < 1.0 { 0 } else { 1 }, BeadHint::TooThin);
+    }
+    if lines <= TWO_BEADS_TO + 1e-9 {
+        return (2, BeadHint::Clean);
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few lines, positive
+    let n = lines.round().min(f64::from(u32::MAX)) as u32;
+    (n, if n % 2 == 1 { BeadHint::OddBeads } else { BeadHint::Clean })
 }
 
 /// `(to - from) / from`, `None` when the layer below has nothing to compare with.
@@ -126,15 +152,26 @@ fn body_layers(name: &str, found: &kernel::Slices, walls: u32, infill: f64, line
         .slices
         .iter()
         .enumerate()
-        .map(|(index, c)| Layer {
-            index,
-            level_mm: c.level,
-            band_mm: c.band,
-            area_mm2: c.area.value,
-            perimeter_mm: c.perimeter.value,
-            islands: c.regions.len(),
-            loops: c.loops,
-            relative_time: relative_time(c.perimeter.value, c.area.value, walls, infill, line),
+        .map(|(index, c)| {
+            // the thinnest wall, if any is under BEAD_LINES; a refusal leaves the hint out, the
+            // layer's measures stand
+            let thinnest = kernel::narrow_stretches(&c.regions, kernel::Side::Material, BEAD_LINES * line, BEAD_STEP * line, JOIN_TOL)
+                .ok()
+                .and_then(|n| n.iter().map(|n| n.min_width).reduce(f64::min));
+            let hint = thinnest.map(|t| beads(t, line));
+            Layer {
+                index,
+                level_mm: c.level,
+                band_mm: c.band,
+                area_mm2: c.area.value,
+                perimeter_mm: c.perimeter.value,
+                islands: c.regions.len(),
+                loops: c.loops,
+                relative_time: relative_time(c.perimeter.value, c.area.value, walls, infill, line),
+                thinnest_wall_mm: thinnest,
+                beads: hint.map(|h| h.0),
+                bead_hint: hint.map(|h| h.1),
+            }
         })
         .collect();
     let mut jumps = Vec::new();

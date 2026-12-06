@@ -105,6 +105,44 @@ fn a_block_printed_along_x_has_its_end_face_in_every_layer() {
     assert_eq!(r["print_direction"], json!([1.0, 0.0, 0.0]));
 }
 
+/// Skins 20 mm long and 2 mm tall with 0.4 mm lines (w): 1.0 mm (2.5 w) prints as two beads that
+/// close; 1.2 mm (3 w) as three, an open bead; 0.6 mm (1.5 w) is under 1.7 w, too thin for two.
+/// The 20 × 10 block has no wall under 8 w, so no hint.
+#[test]
+fn a_skin_is_read_for_its_beads() {
+    for (t, beads, hint) in [(1.0, 2, "clean"), (1.2, 3, "odd_beads"), (0.6, 1, "too_thin")] {
+        let mut s = Session::default();
+        block(&mut s, [20.0, t, 2.0], [0.0, 0.0, 0.0], "new");
+        let r = run(&mut s, "inspect.layers", json!({}));
+        for l in r["bodies"][0]["layers"].as_array().unwrap() {
+            assert!(close(&l["thinnest_wall_mm"], t, 1e-6), "{t}: {l}");
+            assert_eq!((l["beads"].as_u64(), l["bead_hint"].as_str()), (Some(beads), Some(hint)), "{t}: {l}");
+        }
+    }
+    let mut s = Session::default();
+    block(&mut s, [20.0, 10.0, 1.0], [0.0, 0.0, 0.0], "new");
+    let r = run(&mut s, "inspect.layers", json!({}));
+    assert!(r["bodies"][0]["layers"].as_array().unwrap().iter().all(|l| l.get("bead_hint").is_none()), "{r}");
+}
+
+/// The bead rule at its edges, in line widths: 1.7 and 2.8 are two beads, 3.4 three, 3.6 four.
+#[test]
+fn the_bead_rule_has_two_beads_from_one_point_seven_to_two_point_eight_lines() {
+    use crate::schema::print_layers::BeadHint;
+    let w = 0.4;
+    for (lines, n, hint) in [
+        (0.5, 0, BeadHint::TooThin),
+        (1.69, 1, BeadHint::TooThin),
+        (1.7, 2, BeadHint::Clean),
+        (2.8, 2, BeadHint::Clean),
+        (3.4, 3, BeadHint::OddBeads),
+        (3.6, 4, BeadHint::Clean),
+        (5.0, 5, BeadHint::OddBeads),
+    ] {
+        assert_eq!(super::beads(lines * w, w), (n, hint), "{lines}");
+    }
+}
+
 #[test]
 fn settings_out_of_range_and_missing_bodies_are_refused() {
     let mut s = Session::default();
