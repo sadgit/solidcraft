@@ -104,6 +104,13 @@ pub enum NetRefused {
     /// The surface's knots or points are not a surface the kernel reads.
     #[error("the face's surface could not be read")]
     Unreadable,
+    /// A net handed to the kernel ([`SplineNet`]) whose numbers do not describe a surface: counts,
+    /// knots or points that do not fit, a number not finite, a parameter outside its range.
+    #[error("the control net's numbers do not describe a surface")]
+    BadNet,
+    /// The kernel refused a net operation, in its words.
+    #[error("the kernel refused the control net: {0}")]
+    Kernel(String),
 }
 
 impl NetRefused {
@@ -118,6 +125,8 @@ impl NetRefused {
             NetRefused::TooLarge { .. } => "too_large",
             NetRefused::NoRecord => "no_record",
             NetRefused::Unreadable => "unreadable",
+            NetRefused::BadNet => "bad_net",
+            NetRefused::Kernel(_) => "kernel",
         }
     }
 }
@@ -301,6 +310,60 @@ pub struct NetCheck {
     pub knots: KnotCheck,
 }
 
+/// A polynomial B-spline surface as plain numbers, for a client that builds faces from nets
+/// ([`ControlNets::net_eval`], [`ControlNets::sheet_of_nets`]): `count[0]` points along u by
+/// `count[1]` along v, `points[i * count[1] + j]` the point of u index `i` and v index `j`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplineNet {
+    /// The degrees along u and v.
+    pub degree: [usize; 2],
+    /// The number of control points along u and v.
+    pub count: [usize; 2],
+    /// The knot vectors along u and v, each `count + degree + 1` long.
+    pub knots: [Vec<f64>; 2],
+    /// The control points, row by row (u index major).
+    pub points: Vec<[f64; 3]>,
+}
+
+impl SplineNet {
+    /// The point of u index `i` and v index `j`; `None` past the net.
+    pub fn point(&self, i: usize, j: usize) -> Option<[f64; 3]> {
+        let [rows, cols] = self.count;
+        if i >= rows || j >= cols {
+            return None;
+        }
+        i.checked_mul(cols).and_then(|row| row.checked_add(j)).and_then(|n| self.points.get(n)).copied()
+    }
+
+    /// The natural parameter box `[[u0, u1], [v0, v1]]` (`knots[degree]` to `knots[count]` each
+    /// way); `None` when the knots do not fit the counts.
+    pub fn domain(&self) -> Option<[[f64; 2]; 2]> {
+        let side = |d: usize| -> Option<[f64; 2]> {
+            let k = self.knots.get(d)?;
+            Some([*k.get(*self.degree.get(d)?)?, *k.get(*self.count.get(d)?)?])
+        };
+        Some([side(0)?, side(1)?])
+    }
+}
+
+impl FaceNet {
+    /// The face's surface as a [`SplineNet`]; `None` for a rational surface.
+    pub fn spline(&self) -> Option<SplineNet> {
+        (!self.rational).then(|| SplineNet { degree: self.degree, count: self.count, knots: self.knots.clone(), points: self.points.clone() })
+    }
+}
+
+/// The samples a net is fitted to ([`ControlNets::net_fit`]): `samples[a][b]` the point the
+/// surface should pass near at `(params[0][a], params[1][b])`; `held[0][i]` holds the net's row
+/// of u index `i` where the guide has it, `held[1][j]` its column of v index `j`. A point in a
+/// held row or column is kept bit for bit; the others are fitted by least squares.
+#[derive(Clone, Copy, Debug)]
+pub struct NetFit<'a> {
+    pub samples: &'a [Vec<[f64; 3]>],
+    pub params: [&'a [f64]; 2],
+    pub held: [&'a [bool]; 2],
+}
+
 /// A kernel's control nets ([`crate::OpKind::ControlNets`]).
 pub trait ControlNets: Backend {
     /// The control net of the B-spline surface face `face` of `body` lies on (its index in the
@@ -318,6 +381,50 @@ pub trait ControlNets: Backend {
     /// # Errors
     /// As [`ControlNets::face_net`].
     fn check_net(&self, body: &Self::Form, face: usize, max_points: usize, tolerance: f64) -> Result<NetCheck, NetRefused>;
+
+    /// The point and first derivatives `[S, ∂S/∂u, ∂S/∂v]` of `net` at each `(u, v)` of `at`.
+    ///
+    /// # Errors
+    /// [`NetRefused::BadNet`] for a net or parameter the kernel does not take;
+    /// [`NetRefused::Kernel`] for its refusal.
+    fn net_eval(&self, net: &SplineNet, at: &[[f64; 2]]) -> Result<Vec<[[f64; 3]; 3]>, NetRefused>;
+
+    /// `net` with `knots` inserted along `along` ([`NetDirection::U`]: u knots): the same
+    /// surface on more control points.
+    ///
+    /// # Errors
+    /// As [`ControlNets::net_eval`]; a knot at or outside an end, or past the degree in
+    /// multiplicity, is the kernel's refusal.
+    fn net_refine(&self, net: &SplineNet, along: NetDirection, knots: &[f64]) -> Result<SplineNet, NetRefused>;
+
+    /// `net` split at the parameter `at` along `along`: the part before and the part after, each
+    /// clamped, together the same surface.
+    ///
+    /// # Errors
+    /// As [`ControlNets::net_refine`].
+    fn net_split(&self, net: &SplineNet, along: NetDirection, at: f64) -> Result<(SplineNet, SplineNet), NetRefused>;
+
+    /// `guide` with its points in no held row or column fitted to `fit`'s samples by least
+    /// squares, on the guide's degrees and knots; the held points kept bit for bit.
+    ///
+    /// # Errors
+    /// As [`ControlNets::net_eval`]; samples that do not fix the free points are the kernel's
+    /// refusal.
+    fn net_fit(&self, guide: &SplineNet, fit: &NetFit<'_>) -> Result<SplineNet, NetRefused>;
+
+    /// How far each of `points` is from the surface of `net` (its closest point on the natural
+    /// box).
+    ///
+    /// # Errors
+    /// As [`ControlNets::net_eval`].
+    fn net_distances(&self, net: &SplineNet, points: &[[f64; 3]]) -> Result<Vec<f64>, NetRefused>;
+
+    /// One surface body of the untrimmed faces of `nets`, each face its net's whole box, sewn at
+    /// `tolerance` where faces share an edge; with the number of its edges left open.
+    ///
+    /// # Errors
+    /// As [`ControlNets::net_eval`] for each net; the kernel's refusal of a face or the sewing.
+    fn sheet_of_nets(&self, nets: &[SplineNet], tolerance: f64) -> Result<(Self::Form, usize), NetRefused>;
 }
 
 #[cfg(test)]
@@ -359,6 +466,8 @@ mod tests {
             NetRefused::TooLarge { count: 10, max: 5 },
             NetRefused::NoRecord,
             NetRefused::Unreadable,
+            NetRefused::BadNet,
+            NetRefused::Kernel("no".into()),
         ];
         let mut codes: Vec<&str> = all.iter().map(NetRefused::code).collect();
         codes.sort_unstable();

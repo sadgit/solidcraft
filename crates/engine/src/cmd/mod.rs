@@ -368,6 +368,7 @@ mod socket_reach;
 mod surface;
 mod surface_analysis;
 mod surface_boundary;
+mod surface_chine;
 mod surface_match;
 mod surface_morph;
 mod surface_offset_curve;
@@ -733,6 +734,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(sketch_3d::ink::COMMANDS.iter());
     v.extend(surface_analysis::COMMANDS.iter());
     v.extend(surface_boundary::COMMANDS.iter());
+    v.extend(surface_chine::COMMANDS.iter());
     v.extend(surface::COMMANDS.iter());
     v.extend(surface_match::COMMANDS.iter());
     v.extend(surface_morph::COMMANDS.iter());

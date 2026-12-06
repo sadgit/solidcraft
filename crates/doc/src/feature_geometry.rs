@@ -87,6 +87,7 @@ impl FeatureKind {
             | FeatureKind::SurfaceMatch { .. }
             | FeatureKind::SurfaceFair { .. }
             | FeatureKind::SurfaceMorph { .. } => &["faces"],
+            FeatureKind::SurfaceChine { .. } => &["face"],
             FeatureKind::SplitFace { .. } => &["faces", "tool"],
             FeatureKind::Split { .. } => &["tool", "tool_faces"],
             FeatureKind::SurfaceTrim { .. } => &["tool"],

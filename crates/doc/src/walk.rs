@@ -127,6 +127,9 @@ impl Walk for Option<solidcraft_kernel::SharedRecords> {}
 impl Walk for crate::document::Operation {}
 impl Walk for crate::hardware_catalog::HardwareKind {}
 impl Walk for solidcraft_kernel::Continuity {}
+impl Walk for crate::document::ChineAxis {}
+impl Walk for crate::document::ChineGirth {}
+impl Walk for crate::document::ChineLaw {}
 impl Walk for solidcraft_kernel::DraftCorner {}
 impl Walk for crate::MorphMapMode {}
 impl Walk for crate::MorphProjection {}

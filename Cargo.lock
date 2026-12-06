@@ -6336,6 +6336,7 @@ dependencies = [
  "solidcraft-derive",
  "solidcraft-feature-cam",
  "solidcraft-feature-cell-grid",
+ "solidcraft-feature-chine",
  "solidcraft-feature-drawing",
  "solidcraft-feature-fabrication",
  "solidcraft-feature-frames",
@@ -6458,6 +6459,17 @@ dependencies = [
  "serde",
  "serde_json",
  "solidcraft-geom",
+ "solidcraft-kernel",
+ "solidcraft-kernel-api",
+ "solidcraft-math",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "solidcraft-feature-chine"
+version = "0.54.0"
+dependencies = [
+ "serde",
  "solidcraft-kernel",
  "solidcraft-kernel-api",
  "solidcraft-math",

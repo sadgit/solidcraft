@@ -133,6 +133,7 @@ pub mod section_corners;
 pub mod session;
 pub mod sketch_arc;
 pub mod spline;
+pub mod spline_nets;
 pub mod spline_projection;
 pub mod spline_space;
 pub mod split;

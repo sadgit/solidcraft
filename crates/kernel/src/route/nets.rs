@@ -5,8 +5,8 @@
 use solidcraft_kernel_api::{ControlNets, OpKind};
 
 pub use solidcraft_kernel_api::nets::{
-    CreaseRun, FaceNet, GapLaw, GapOutlier, GapTrend, KnotCheck, KnotSkip, MAX_NET_POINTS, NearPair, NetCheck, NetDirection, NetRefused, RemovedKnot,
-    RunGap,
+    CreaseRun, FaceNet, GapLaw, GapOutlier, GapTrend, KnotCheck, KnotSkip, MAX_NET_POINTS, NearPair, NetCheck, NetDirection, NetFit, NetRefused,
+    RemovedKnot, RunGap, SplineNet,
 };
 
 use super::{Which, which};
@@ -33,5 +33,65 @@ pub fn face_net(body: &crate::Body, face: usize, max_points: usize) -> Result<Fa
 pub fn check_net(body: &crate::Body, face: usize, max_points: usize, tolerance: f64) -> Result<NetCheck, NetRefused> {
     match which(OpKind::ControlNets) {
         Which::Solidcore => Solidcore.check_net(body, face, max_points, tolerance),
+    }
+}
+
+/// The point and first derivatives of `net` at each `(u, v)` of `at` ([`ControlNets::net_eval`]).
+///
+/// # Errors
+/// [`NetRefused::BadNet`] for a net the kernel does not take; its refusal otherwise.
+pub fn net_eval(net: &SplineNet, at: &[[f64; 2]]) -> Result<Vec<[[f64; 3]; 3]>, NetRefused> {
+    match which(OpKind::ControlNets) {
+        Which::Solidcore => Solidcore.net_eval(net, at),
+    }
+}
+
+/// `net` with `knots` inserted along `along` ([`ControlNets::net_refine`]).
+///
+/// # Errors
+/// As [`net_eval`].
+pub fn net_refine(net: &SplineNet, along: NetDirection, knots: &[f64]) -> Result<SplineNet, NetRefused> {
+    match which(OpKind::ControlNets) {
+        Which::Solidcore => Solidcore.net_refine(net, along, knots),
+    }
+}
+
+/// `net` split at `at` along `along` ([`ControlNets::net_split`]).
+///
+/// # Errors
+/// As [`net_eval`].
+pub fn net_split(net: &SplineNet, along: NetDirection, at: f64) -> Result<(SplineNet, SplineNet), NetRefused> {
+    match which(OpKind::ControlNets) {
+        Which::Solidcore => Solidcore.net_split(net, along, at),
+    }
+}
+
+/// `guide` fitted to `fit` with its held rows and columns kept ([`ControlNets::net_fit`]).
+///
+/// # Errors
+/// As [`net_eval`].
+pub fn net_fit(guide: &SplineNet, fit: &NetFit<'_>) -> Result<SplineNet, NetRefused> {
+    match which(OpKind::ControlNets) {
+        Which::Solidcore => Solidcore.net_fit(guide, fit),
+    }
+}
+
+/// How far each of `points` is from `net` ([`ControlNets::net_distances`]).
+///
+/// # Errors
+/// As [`net_eval`].
+pub fn net_distances(net: &SplineNet, points: &[[f64; 3]]) -> Result<Vec<f64>, NetRefused> {
+    match which(OpKind::ControlNets) {
+        Which::Solidcore => Solidcore.net_distances(net, points),
+    }
+}
+
+/// One surface body of the faces of `nets`, sewn at `tolerance` ([`ControlNets::sheet_of_nets`]).
+///
+/// # Errors
+/// As [`net_eval`].
+pub fn sheet_of_nets(nets: &[SplineNet], tolerance: f64) -> Result<(crate::Body, usize), NetRefused> {
+    match which(OpKind::ControlNets) {
+        Which::Solidcore => Solidcore.sheet_of_nets(nets, tolerance),
     }
 }

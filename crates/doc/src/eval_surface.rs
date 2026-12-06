@@ -541,6 +541,53 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             Ok(())
         }
+        FeatureKind::SurfaceChine { body, face, girth, at, axis, sharp_from, sharp_to, setback, law, power, match_at, match_length } => {
+            use solidcraft_feature_chine::{Axis, ChineSpec, Girth, Law, MatchSection};
+            let length = |e: &Option<crate::Expr>| -> Result<Option<f64>> { e.as_ref().map(|e| val(vals, e, Kind::Length)).transpose() };
+            let matching = match (length(match_at)?, length(match_length)?) {
+                (Some(at), Some(length)) => Some(MatchSection { at, length }),
+                (None, None) => None,
+                _ => return Err(DocError::Invalid("Chine: a matched section needs both its position and its blend length".into())),
+            };
+            let spec = ChineSpec {
+                girth: match girth {
+                    crate::document::ChineGirth::U => Girth::U,
+                    crate::document::ChineGirth::V => Girth::V,
+                },
+                at: *at,
+                axis: match axis {
+                    crate::document::ChineAxis::X => Axis::X,
+                    crate::document::ChineAxis::Y => Axis::Y,
+                    crate::document::ChineAxis::Z => Axis::Z,
+                },
+                sharp_from: length(sharp_from)?,
+                sharp_to: length(sharp_to)?,
+                setback: val(vals, setback, Kind::Length)?,
+                law: match law {
+                    crate::document::ChineLaw::Power => Law::Power(*power),
+                    crate::document::ChineLaw::Smootherstep => Law::Smootherstep,
+                },
+                matching,
+            };
+            let i = st.bodies.iter().position(|b| &b.name == body).ok_or_else(|| DocError::Unknown(format!("body `{body}`")))?;
+            let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
+            let fi =
+                crate::appearance::face_index_at(&mb, face.0).ok_or_else(|| DocError::Invalid(format!("Chine: no face of {body} at {}", face.0)))?;
+            let (made, report) =
+                solidcraft_feature_chine::chine(&kernel::Solidcore, &mb.body, fi, &spec).map_err(|e| DocError::Invalid(format!("Chine: {e}")))?;
+            st.chines.insert(f.id, report);
+            // A body of the one face is rebuilt in place and keeps its name; any other keeps its
+            // faces, and the chine is a surface body of its own beside it.
+            if mb.body.face_count() == 1 {
+                if let Some(slot) = st.bodies.get_mut(i) {
+                    *slot = ModelBody { sheet: true, ..ModelBody::new(mb.name, made, mb.feature) };
+                }
+            } else {
+                let name = new_name(st, f, 0);
+                st.bodies.push(ModelBody { sheet: true, ..ModelBody::new(name, made, f.id) });
+            }
+            Ok(())
+        }
         FeatureKind::SurfaceMorph {
             body,
             faces,

@@ -1,0 +1,34 @@
+{
+  "en": {
+    "cmd.surface_chine": "Chine",
+    "feature_name.Chine": "Chine"
+  },
+  "ar": {
+    "cmd.surface_chine": "حافة الهيكل",
+    "feature_name.Chine": "حافة الهيكل"
+  },
+  "de": {
+    "cmd.surface_chine": "Knick",
+    "feature_name.Chine": "Knick"
+  },
+  "he": {
+    "cmd.surface_chine": "שבר דופן",
+    "feature_name.Chine": "שבר דופן"
+  },
+  "ja": {
+    "cmd.surface_chine": "チャイン",
+    "feature_name.Chine": "チャイン"
+  },
+  "ko": {
+    "cmd.surface_chine": "차인",
+    "feature_name.Chine": "차인"
+  },
+  "vi": {
+    "cmd.surface_chine": "Gờ góc thân",
+    "feature_name.Chine": "Gờ góc thân"
+  },
+  "zh": {
+    "cmd.surface_chine": "舭线",
+    "feature_name.Chine": "舭线"
+  }
+}

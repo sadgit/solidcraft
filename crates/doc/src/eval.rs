@@ -1352,6 +1352,12 @@ impl ModelState {
         self.tab_slots.get(&feature)
     }
 
+    /// What Chine `feature` measured: its faces, its distance from the face it rebuilt, the gaps
+    /// on its shared edges, its crease angles and its error at a matched section.
+    pub fn chine_report(&self, feature: u64) -> Option<&solidcraft_feature_chine::ChineReport> {
+        self.chines.get(&feature)
+    }
+
     /// The sources (indices into its `bodies`) body Pattern `feature` could not copy and left out.
     pub fn pattern_left_out(&self, feature: u64) -> &[usize] {
         self.pattern_left_out.get(&feature).map_or(&[], Vec::as_slice)
@@ -1482,6 +1488,8 @@ pub struct ModelState {
     pub(crate) dogbones: BTreeMap<u64, crate::dogbone::DogboneReport>,
     /// What each Tab and Slot did (by feature id), for its result.
     tab_slots: BTreeMap<u64, tab_slot::TabSlotReport>,
+    /// What each Chine measured (by feature id), for its result.
+    pub(crate) chines: BTreeMap<u64, solidcraft_feature_chine::ChineReport>,
     /// The sources (indices into its `bodies`) each body Pattern could not copy and left out (by
     /// feature id), so the session keeps the names stored for their copies in their places
     /// ([`crate::Feature::pattern_pins`]).
@@ -1615,6 +1623,7 @@ impl ModelState {
             hole_start_moved,
             dogbones,
             tab_slots,
+            chines,
         } = self;
         ModelState {
             frame_bodies: frame_bodies.clone(),
@@ -1643,6 +1652,7 @@ impl ModelState {
             hole_start_moved: hole_start_moved.clone(),
             dogbones: dogbones.clone(),
             tab_slots: tab_slots.clone(),
+            chines: chines.clone(),
         }
     }
 
@@ -4932,6 +4942,8 @@ struct ModelChange {
     kept_separate: Option<KeptSeparate>,
     /// A Tab and Slot's joints and tool faces.
     tab_slot: Option<tab_slot::TabSlotReport>,
+    /// A Chine's report.
+    chine: Option<solidcraft_feature_chine::ChineReport>,
     /// A body Pattern's sources it left out.
     pattern_left_out: Option<Vec<usize>>,
     pattern_body_layout: Option<PatternBodyLayout>,
@@ -5325,6 +5337,7 @@ impl ModelState {
             && self.tapered.keys().filter(|k| **k != feature).eq(before.tapered.keys().filter(|k| **k != feature))
             && others_same(&self.kept_separate, &before.kept_separate, feature)
             && others_same(&self.tab_slots, &before.tab_slots, feature)
+            && others_same(&self.chines, &before.chines, feature)
             && others_same(&self.pattern_left_out, &before.pattern_left_out, feature)
             && others_same(&self.pattern_body_layouts, &before.pattern_body_layouts, feature)
             && others_same(&self.member_ends, &before.member_ends, feature)
@@ -5392,6 +5405,7 @@ impl ModelState {
             tapered: self.tapered.get(&feature).cloned(),
             kept_separate: self.kept_separate.get(&feature).copied(),
             tab_slot: self.tab_slots.get(&feature).cloned(),
+            chine: self.chines.get(&feature).cloned(),
             pattern_left_out: self.pattern_left_out.get(&feature).cloned(),
             pattern_body_layout: self.pattern_body_layouts.get(&feature).cloned(),
             member_ends: self.member_ends.get(&feature).cloned(),
@@ -5517,6 +5531,10 @@ impl ModelState {
         next.tab_slots.remove(&feature);
         if let Some(r) = &change.tab_slot {
             next.tab_slots.insert(feature, r.clone());
+        }
+        next.chines.remove(&feature);
+        if let Some(r) = &change.chine {
+            next.chines.insert(feature, r.clone());
         }
         next.pattern_left_out.remove(&feature);
         if let Some(l) = &change.pattern_left_out {
@@ -24749,6 +24767,7 @@ fn eval_feature_kind(
         | FeatureKind::SurfaceNetwork { .. }
         | FeatureKind::SurfaceMatch { .. }
         | FeatureKind::SurfaceFair { .. }
+        | FeatureKind::SurfaceChine { .. }
         | FeatureKind::SurfaceMorph { .. }
         | FeatureKind::SurfaceOffset { .. }
         | FeatureKind::SurfaceMidsurface { .. }

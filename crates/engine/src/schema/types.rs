@@ -1002,6 +1002,30 @@ keyword_param!(
     "longer or shorter",
     "T-bone style only: which wall at each corner a relief bites, longer (the default; alias long) or shorter (alias short). Matching ignores case."
 );
+keyword_param!(
+    /// `surface.chine`'s `girth`.
+    ChineGirthParam,
+    "girth",
+    &["u", "v"],
+    "u or v",
+    "Which parameter of the face crosses the chine: u (the default), so the chine runs along v, or v. Matching ignores case."
+);
+keyword_param!(
+    /// `surface.chine`'s `axis`.
+    ChineAxisParam,
+    "axis",
+    &["x", "y", "z"],
+    "x, y or z",
+    "The model axis positions along the chine's run are measured on: x (the default), y or z. Matching ignores case."
+);
+keyword_param!(
+    /// `surface.chine`'s `law`.
+    ChineLawParam,
+    "law",
+    &["power", "smootherstep"],
+    "power or smootherstep",
+    "How the setback grows from the end of the sharp range: power (the default), the distance over the fade to `power`; or smootherstep, 6t^5 - 15t^4 + 10t^3 of it. Both start with zero slope. Matching ignores case."
+);
 
 /// How a feature combines with existing bodies, as `features::operation` reads it.
 #[derive(Clone, Debug, PartialEq)]

@@ -3626,6 +3626,44 @@ pub enum FeatureKind {
         #[walk(length = "Tolerance")]
         tolerance: Expr,
     },
+    /// The crease of the B-spline face at `face` of `body` rebuilt as a real chine
+    /// (`surface.chine`). The chine runs at the face's girth parameter `at` (`girth` says which
+    /// parameter crosses it); positions along its run are measured along `axis`. It is sharp from
+    /// `sharp_from` to `sharp_to` (the run's ends when left out): two faces meeting on a crease at
+    /// the virtual sharp, where the tangent lines of the control rows beside it meet. Outside that
+    /// range a blend sets back from the corner, growing to `setback` at the ends of the run by
+    /// `law` (`power`: the power `power` of the distance over the fade, `smootherstep`). With
+    /// `match_at` and `match_length` the result still meets the face as it was at that section, in
+    /// position and tangent, and the new shape blends in over the length (its sign gives the way).
+    /// The result is untrimmed faces sharing their edges exactly; a body of that one face keeps its
+    /// name, another gets a new surface body beside it.
+    SurfaceChine {
+        body: BodyName,
+        face: FacePick,
+        #[serde(default)]
+        girth: ChineGirth,
+        at: f64,
+        #[serde(default)]
+        axis: ChineAxis,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Sharp from")]
+        sharp_from: Option<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Sharp to")]
+        sharp_to: Option<Expr>,
+        #[walk(length = "Setback")]
+        setback: Expr,
+        #[serde(default)]
+        law: ChineLaw,
+        #[serde(default = "chine_power")]
+        power: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Match at")]
+        match_at: Option<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Match length")]
+        match_length: Option<Expr>,
+    },
     /// Morph a solid or sheet body (or selected `faces` of it) by mapping a base reference surface
     /// (`base`, optional `base_face` pick) onto a target reference surface (`control`, optional
     /// `control_face` pick) (`surface.morph`).
@@ -4234,6 +4272,41 @@ fn fair_iterations() -> u32 {
 }
 fn fair_keep_edges() -> bool {
     true
+}
+fn chine_power() -> f64 {
+    2.0
+}
+
+/// Which parameter of a face crosses its chine ([`FeatureKind::SurfaceChine`]): the chine runs
+/// along the other one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChineGirth {
+    #[default]
+    U,
+    V,
+}
+
+/// The model axis a chine's positions along its run are measured on
+/// ([`FeatureKind::SurfaceChine`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChineAxis {
+    #[default]
+    X,
+    Y,
+    Z,
+}
+
+/// How a chine's setback grows outside its sharp range ([`FeatureKind::SurfaceChine`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChineLaw {
+    /// The distance over the fade to the feature's `power`.
+    #[default]
+    Power,
+    /// `6t⁵ − 15t⁴ + 10t³` of the distance over the fade.
+    Smootherstep,
 }
 
 /// Triangles of one imported mesh body (millimetres). The arrays are shared by clones: every
@@ -5207,6 +5280,7 @@ impl FeatureKind {
             FeatureKind::SurfaceBoundary { .. } | FeatureKind::SurfaceNetwork { .. } => "BoundaryFeature",
             FeatureKind::SurfaceMatch { .. } => "MatchFeature",
             FeatureKind::SurfaceFair { .. } => "FairFeature",
+            FeatureKind::SurfaceChine { .. } => "ChineFeature",
             FeatureKind::SurfaceMorph { .. } => "MorphFeature",
             FeatureKind::Stitch { .. } => "StitchFeature",
             FeatureKind::Thicken { .. } => "ThickenFeature",
@@ -5321,6 +5395,7 @@ impl FeatureKind {
             FeatureKind::SurfaceNetwork { .. } => "surface_network",
             FeatureKind::SurfaceMatch { .. } => "surface_match",
             FeatureKind::SurfaceFair { .. } => "surface_fair",
+            FeatureKind::SurfaceChine { .. } => "surface_chine",
             FeatureKind::SurfaceMorph { .. } => "surface_morph",
             FeatureKind::SurfaceTrim { .. } => "surface_trim",
             FeatureKind::SurfaceFillet { .. } => "surface_fillet",
@@ -5422,6 +5497,7 @@ impl FeatureKind {
             "BoundaryFeature" => "surface_boundary",
             "MatchFeature" => "surface_match",
             "FairFeature" => "surface_fair",
+            "ChineFeature" => "surface_chine",
             "MorphFeature" => "surface_morph",
             "StitchFeature" => "stitch",
             "ThickenFeature" => "thicken",
@@ -5543,6 +5619,7 @@ impl FeatureKind {
             FeatureKind::SurfaceBoundary { .. } | FeatureKind::SurfaceNetwork { .. } => DefaultFeatureKind::Boundary,
             FeatureKind::SurfaceMatch { .. } => DefaultFeatureKind::Match,
             FeatureKind::SurfaceFair { .. } => DefaultFeatureKind::Fair,
+            FeatureKind::SurfaceChine { .. } => DefaultFeatureKind::Chine,
             FeatureKind::SurfaceMorph { .. } => DefaultFeatureKind::Morph,
             FeatureKind::Stitch { .. } => DefaultFeatureKind::Stitch,
             FeatureKind::Thicken { .. } => DefaultFeatureKind::Thicken,
@@ -5694,6 +5771,7 @@ define_default_feature_kinds!(
     Boundary => ("Boundary", "feature_name.Boundary", None),
     Match => ("Match", "feature_name.Match", Some("cmd.surface_match")),
     Fair => ("Fair", "feature_name.Fair", Some("cmd.surface_fair")),
+    Chine => ("Chine", "feature_name.Chine", Some("cmd.surface_chine")),
     Morph => ("Morph", "feature_name.Morph", Some("cmd.surface.morph")),
     Stitch => ("Stitch", "feature_name.Stitch", Some("cmd.surface_stitch")),
     Thicken => ("Thicken", "feature_name.Thicken", Some("cmd.surface_thicken")),

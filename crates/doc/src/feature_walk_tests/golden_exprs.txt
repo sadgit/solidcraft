@@ -590,6 +590,14 @@ surface_fair
   inputs:
     Tolerance = sfair.tolerance (Length)
   expressions: sfair.tolerance
+surface_chine
+  inputs:
+    Sharp from = schine.from (Length)
+    Sharp to = schine.to (Length)
+    Setback = schine.setback (Length)
+    Match at = schine.at (Length)
+    Match length = schine.length (Length)
+  expressions: schine.from, schine.to, schine.setback, schine.at, schine.length
 surface_morph
   inputs:
     Scale factor = smorph.scale (Unitless)
