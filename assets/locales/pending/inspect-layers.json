@@ -1,0 +1,26 @@
+{
+  "en": {
+    "cmd.inspect.layers": "Print Layers"
+  },
+  "ar": {
+    "cmd.inspect.layers": "طبقات الطباعة"
+  },
+  "de": {
+    "cmd.inspect.layers": "Druckschichten"
+  },
+  "he": {
+    "cmd.inspect.layers": "שכבות הדפסה"
+  },
+  "ja": {
+    "cmd.inspect.layers": "印刷レイヤー"
+  },
+  "ko": {
+    "cmd.inspect.layers": "출력 레이어"
+  },
+  "vi": {
+    "cmd.inspect.layers": "Các lớp in"
+  },
+  "zh": {
+    "cmd.inspect.layers": "打印层"
+  }
+}
