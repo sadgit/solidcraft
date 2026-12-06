@@ -1,0 +1,26 @@
+{
+  "en": {
+    "cmd.inspect.print_through": "Check Print-Through"
+  },
+  "ar": {
+    "cmd.inspect.print_through": "فحص الآثار الظاهرة عبر الطباعة"
+  },
+  "de": {
+    "cmd.inspect.print_through": "Durchdrücken prüfen"
+  },
+  "he": {
+    "cmd.inspect.print_through": "בדיקת סימני הדפסה"
+  },
+  "ja": {
+    "cmd.inspect.print_through": "印刷の透け跡を確認"
+  },
+  "ko": {
+    "cmd.inspect.print_through": "출력 비침 확인"
+  },
+  "vi": {
+    "cmd.inspect.print_through": "Kiểm tra vết in hằn"
+  },
+  "zh": {
+    "cmd.inspect.print_through": "检查打印透印"
+  }
+}
