@@ -10,8 +10,8 @@
 //! the print direction, and the layer bands are whole layer heights from it.
 
 use serde_json::Value;
-use solidcraft_kernel::api::record::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::{Plane, Vec3};
 
 use super::CommandSpec;
 use crate::params::bad;

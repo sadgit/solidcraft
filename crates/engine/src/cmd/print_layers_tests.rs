@@ -17,7 +17,11 @@ fn close(x: &Value, want: f64, tol: f64) -> bool {
 }
 
 fn block(s: &mut Session, size: [f64; 3], corner: [f64; 3], operation: &str) {
-    run(s, "solid.box", json!({"length": size[0], "width": size[1], "height": size[2], "corner": corner, "operation": operation, "body_name": "Part"}));
+    run(
+        s,
+        "solid.box",
+        json!({"length": size[0], "width": size[1], "height": size[2], "corner": corner, "operation": operation, "body_name": "Part"}),
+    );
 }
 
 /// A 20 × 10 × 5 block in 0.2 mm layers: 25 layers, each the 200 mm² footprint with a 60 mm

@@ -45,8 +45,10 @@ fn print_layers_replies_match_its_output_schema() {
     for p in [json!({}), json!({"print_direction": "X", "layer_height_mm": 0.5, "walls": 3})] {
         let mut s = Session { param_check: ParamCheck::Warn, ..Session::default() };
         s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 10, "body_name": "Part"})).unwrap_or_else(|e| panic!("{e}"));
-        s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 7, "corner": [10, 0, 3], "operation": "join"})).unwrap_or_else(|e| panic!("{e}"));
-        s.execute("solid.box", &json!({"length": 15, "width": 5, "height": 2, "corner": [0, 0, 8], "operation": "join"})).unwrap_or_else(|e| panic!("{e}"));
+        s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 7, "corner": [10, 0, 3], "operation": "join"}))
+            .unwrap_or_else(|e| panic!("{e}"));
+        s.execute("solid.box", &json!({"length": 15, "width": 5, "height": 2, "corner": [0, 0, 8], "operation": "join"}))
+            .unwrap_or_else(|e| panic!("{e}"));
         let r = s.execute("inspect.layers", &p).unwrap_or_else(|e| panic!("{p}: {e}"));
         assert!(conforms(schema, schema, &r), "{r} doesn't match {schema}");
         assert!(r.get("param_warnings").is_none(), "{p}: {r}");
