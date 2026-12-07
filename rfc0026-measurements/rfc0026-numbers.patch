@@ -1,0 +1,60 @@
+--- a/docs/rfcs/0026-module-structure.md
++++ b/docs/rfcs/0026-module-structure.md
+@@ -29,17 +29,17 @@
+ 
+ ## 2. Why now
+ 
+-**The hubs.** Measured on `main` at bb9874de54. Lines are non-blank, non-comment lines with every
+-`#[cfg(test)]` item removed; imported items are top-level `use` names, each name in braces counted once
+-(details in #27595):
+-
+-- 2,979 files. The median file has 145 lines of code.
+-- 68 files are over 2,000 lines, and 10 are over 5,000. The longest are `doc/src/eval.rs` (23,832),
+-  `ui-egui/src/viewport.rs` (11,300) and `ui-egui/src/dialogs.rs` (11,007).
+-- 167 files import more than 30 items. `engine/src/cmd/sketch.rs` imports 152.
+-- Some files name other modules by full path inline instead of with `use`. `ui-egui/src/viewport.rs` uses
+-  452 distinct inline `crate::` paths and `dialogs.rs` 359. Those dependencies don't show in the import list
+-  at all.
++**The hubs.** Measured on `main` at feb7a6ceaa (2026-12-07), over the 2,997 non-test `.rs` files in
++`crates/`, with the counting rules in §4. The tool, its output and the commands to reproduce it are in #27595:
++
++- The median file has 143 lines of code.
++- 68 files are over 2,000 lines, and 10 are over 5,000. The longest are `doc/src/eval.rs` (24,163),
++  `ui-egui/src/viewport.rs` (11,376) and `ui-egui/src/dialogs.rs` (11,051).
++- 79 files import more than 40 items through `use` alone. `engine/src/cmd/drawing_view.rs` imports 174 and
++  `engine/src/cmd/sketch.rs` 152.
++- Some files name other modules by full path inline instead of with `use`. `ui-egui/src/viewport.rs` writes
++  590 distinct inline `crate::` paths into 153 modules, and `dialogs.rs` 431 paths into 125 modules. Those
++  dependencies don't show in the import list at all.
+ 
+ **How code is written here.** In September to December 2026, 59% of the non-merge commits on `main` carry
+ an AI agent's trailer, almost all of them Claude Code. Unmarked commits may be agent-written too, so this is a
+@@ -71,17 +71,22 @@
+ 
+ ## 4. Measures
+ 
+-For each `.rs` file outside test folders, with every item under `#[cfg(test)]` removed (a `syn` parse, so a
+-test-only helper near the top of a file does not hide the rest of it):
++For each `.rs` file outside test folders, with test-only code removed. Test-only code is every item, impl
++item, field, variant, statement or match arm marked `#[test]` or `#[cfg(..)]` with a predicate that needs
++`test` (for example `cfg(test)` or `cfg(all(test, feature = ".."))`), and every file reached only through a
++test-gated `mod x;` (for example `tests.rs`, `test_support.rs`). This is a `syn` parse, so a test-only helper
++near the top of a file does not hide the rest of it:
+ 
+ | Measure | How it is counted | Proposed limit |
+ |---|---|---|
+-| Lines | Non-blank, non-comment lines | 2,000 |
+-| Imported items | Names brought in by top-level `use`, each name in braces counted once, plus distinct `crate::module` paths written inline | 40 |
++| Lines | Non-blank, non-comment lines (doc comments count as comments) | 2,000 |
++| Imported items | Names brought in by module-level `use` that is not a `pub` re-export, each name in braces counted once and a glob counted as one, plus the number of distinct modules named by `crate::` paths written inline (`crate::a::b::f` names module `a::b`; paths in macro calls count) | 40 |
+ | Exempt | Facade modules that only re-export (`pub use`), generated files, data tables | none |
+ 
+-The limits are a starting point for discussion (§9). With them, 68 files (about 2%) are over the line limit
+-and 188 over the import limit today, which keeps the list short enough to work through.
++The limits are a starting point for discussion (§9). With them, 68 files (2.3%) are over the line limit and
++120 (4.0%) over the import limit today; 143 files (4.8%) are over at least one, and they would make up the
++first list. Counting each inline path instead of each inline module would put 180 files over the import
++limit and 194 (6.5%) over at least one (§9, question 2).
+ 
+ ## 5. The ratchet
+ 
