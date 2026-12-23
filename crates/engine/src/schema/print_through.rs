@@ -46,9 +46,11 @@ pub struct PrintThroughParams {
 pub enum PrintThroughKind {
     /// Material narrower than one line: the slicer may drop it or fold it.
     DroppedWall,
-    /// Material narrower than two lines: the outer wall opens into separate paths.
+    /// Material under about 1.7 lines, too thin for two beads: gap fill, or an outer wall that
+    /// opens into separate paths.
     NarrowWall,
-    /// A skin whose thickness is not a whole number of wall pairs: an open bead down its middle.
+    /// A skin that prints as an odd count of beads (past the two that stretch from 1.7 to 2.8
+    /// lines): an open bead or gap fill down its middle.
     OpenCentreBead,
     /// A gap under the fuse gap: the slicer fuses the two sides.
     FusedGap,
@@ -76,7 +78,7 @@ pub enum PrintThroughSeverity {
 pub enum FixAction {
     /// Thicken the material to the target.
     Thicken,
-    /// Thicken to the next whole number of wall pairs.
+    /// Thicken to the next even number of beads.
     WholeWalls,
     /// Close the gap (fuse) or open it to the target.
     FuseOrSeparate,
@@ -97,6 +99,9 @@ pub struct PrintThroughNumbers {
     /// The width over two line widths.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wall_pairs: Option<f64>,
+    /// The beads the material prints as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beads: Option<u32>,
     /// The least width of the gap, mm.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap_mm: Option<f64>,

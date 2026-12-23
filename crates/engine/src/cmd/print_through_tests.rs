@@ -26,8 +26,8 @@ fn of<'a>(r: &'a Value, kind: &str) -> Vec<&'a Value> {
 }
 
 /// A tube 40 mm across with a 0.8 mm skin (two lines), 4 mm tall, and a rib `t` thick fused to its
-/// inside. A 0.4 rib (one line, under two) opens its outer wall in every one of the 20 layers; 0.8
-/// and 1.6 (one and two wall pairs) leave nothing, nor does the skin.
+/// inside. A 0.4 rib (one line, under 1.7) opens its outer wall in every one of the 20 layers; 0.8
+/// and 1.6 (two and four beads) leave nothing, nor does the skin.
 #[test]
 fn a_rib_on_a_curved_skin_opens_its_wall_only_when_under_two_lines() {
     for (t, narrow) in [(0.4, true), (0.8, false), (1.6, false)] {
@@ -129,16 +129,25 @@ fn a_slot_leaving_a_web_of_one_line_opens_the_web() {
     assert!(of(&r, "dropped_wall").is_empty(), "{r}");
 }
 
-/// A 1.2 mm skin is one and a half wall pairs of 0.8: its centre bead opens; the fix is 1.6 mm.
+/// Skins with 0.4 mm lines (w): 1.2 mm is three beads, the odd count leaving an open centre bead,
+/// fixed at four (1.6 mm); 1.0 mm (2.5 w) and 0.8 mm are two beads that close; 0.64 mm (1.6 w) is
+/// under 1.7 w, too thin for two.
 #[test]
-fn a_skin_of_one_and_a_half_wall_pairs_leaves_an_open_centre_bead() {
-    let mut s = Session::default();
-    boxed(&mut s, [20.0, 1.2, 4.0], [0.0, 0.0, 0.0], "new", "Skin");
-    let r = run(&mut s, "inspect.print_through", json!({}));
-    let beads = of(&r, "open_centre_bead");
-    assert_eq!(beads.len(), 1, "{r}");
-    assert!(close(&beads[0]["numbers"]["wall_pairs"], 1.5, 1e-6) && close(&beads[0]["fix"]["target_mm"], 1.6, 1e-9), "{}", beads[0]);
-    assert_eq!(r["summary"]["errors"], 0);
+fn a_skin_of_an_odd_bead_count_leaves_an_open_centre_bead() {
+    for (t, open, thin) in [(1.2, true, false), (1.0, false, false), (0.8, false, false), (0.64, false, true)] {
+        let mut s = Session::default();
+        boxed(&mut s, [20.0, t, 4.0], [0.0, 0.0, 0.0], "new", "Skin");
+        let r = run(&mut s, "inspect.print_through", json!({}));
+        let beads = of(&r, "open_centre_bead");
+        assert_eq!(beads.len(), usize::from(open), "{t}: {r}");
+        if open {
+            let f = beads[0];
+            assert_eq!(f["numbers"]["beads"], 3, "{f}");
+            assert!(close(&f["numbers"]["wall_pairs"], 1.5, 1e-6) && close(&f["fix"]["target_mm"], 1.6, 1e-9), "{f}");
+        }
+        assert_eq!(of(&r, "narrow_wall").len(), usize::from(thin), "{t}: {r}");
+        assert_eq!(r["summary"]["errors"], usize::from(thin), "{t}: {r}");
+    }
 }
 
 #[test]

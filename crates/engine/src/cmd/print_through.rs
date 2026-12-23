@@ -8,10 +8,13 @@
 //!
 //! The thresholds, for a line width `w` (default 0.4 mm), come from black-box slicing tests of
 //! coupons (a slicer's output read, never its source):
-//! - material narrower than `2 w` makes the outer wall open into separate paths (`narrow_wall`,
-//!   error); under `1 w` it may be dropped or folded (`dropped_wall`, error);
-//! - a skin `2 w` to `8 w` thick that is not a whole number of wall pairs (`2 w` each) leaves an
-//!   open bead down its middle (`open_centre_bead`, warning);
+//! - material under about `1.7 w` is too thin for two beads: gap fill, or an outer wall that opens
+//!   into separate paths (`narrow_wall`, error); under `1 w` it may be dropped or folded
+//!   (`dropped_wall`, error);
+//! - two beads stretch to fill a wall from `1.7 w` to `2.8 w`; past that, up to `8 w`, the beads are
+//!   the thickness over `w` rounded, and an odd count leaves an open bead or gap fill down the
+//!   middle (`open_centre_bead`, warning). This is the rule typical for slicers with
+//!   variable-width walls, shared with `inspect.layers`' bead hint;
 //! - a gap under `fuse_gap_mm` (default 0.1) is fused by the slicer (`fused_gap`, warning); from
 //!   there up to `1 w` the beads nearly touch (`ambiguous_gap`, warning: fuse, or separate by at
 //!   least `1 w`; a cosmetic skin over a pad needs at least `2 w` and a slit of 0.2 to 0.4 mm);
@@ -31,6 +34,7 @@ use solidcraft_kernel::api::record::{Plane, Region2, Vec2, Vec3};
 
 use super::CommandSpec;
 use crate::params::bad;
+use crate::schema::print_layers::BeadHint;
 use crate::schema::print_through::{
     FixAction, PrintThrough, PrintThroughFinding, PrintThroughFix, PrintThroughKind as Kind, PrintThroughNumbers, PrintThroughParams,
     PrintThroughSeverity as Severity, PrintThroughSummary,
@@ -51,11 +55,10 @@ const JOIN_TOL: f64 = 1e-6;
 const START_TOL: f64 = 1e-4;
 /// Rounding allowed on comparing widths with a threshold, mm.
 const TOL: f64 = 1e-7;
-/// The thickest skin, in wall pairs, the bead check judges.
-const BEAD_PAIRS: f64 = 4.0;
-/// How far from a whole number of wall pairs a skin may be, as a fraction of `w`, before its
-/// centre bead opens.
-const BEAD_SLACK: f64 = 0.1;
+/// The thickest skin, in line widths, the bead check judges.
+const BEAD_LINES: f64 = 8.0;
+/// Under this many line widths a wall is too thin for two beads.
+const TWO_BEADS_FROM: f64 = 1.7;
 /// Samples along a section's boundary per line width.
 const SAMPLES_PER_LINE: f64 = 4.0;
 /// The taper and the fade suggested for an abrupt start.
@@ -79,10 +82,10 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Check Print-Throu
          layer_height_mm?: 0.01…10 (default 0.2); line_width_mm?: w, 0.05…10 (default 0.4); fuse_gap_mm?: 0…10 (default 0.1); \
          max_start_angle_deg?: 1…89 (default 45, from the skin); min_taper_deg?: 1…89 (default 20) → print_direction, layer_height_mm, line_width_mm, \
          bodies_checked, layers_checked, findings: [{id, kind: dropped_wall | narrow_wall | open_centre_bead | fused_gap | ambiguous_gap | abrupt_start | \
-         starts_in_air | feathered_taper, severity: error | warning, body, layers: [first, last], level_mm, location: [x,y,z], numbers: {width_mm?, wall_pairs?, \
+         starts_in_air | feathered_taper, severity: error | warning, body, layers: [first, last], level_mm, location: [x,y,z], numbers: {width_mm?, wall_pairs?, beads?, \
          gap_mm?, reach_mm?, start_angle_deg?, material_step?, taper_deg?, length_mm?}, noticed, fix: {action: thicken | whole_walls | fuse_or_separate | \
          stand_off | taper_or_fade | blunt, text, target_mm?, taper_deg?, fade_mm?}}], summary: {total, errors, warnings}. Read on the exact section of every \
-         layer: material under 2w opens the outer wall (under 1w it may be dropped), a skin not a whole number of 2w pairs leaves an open centre bead, a gap \
+         layer: material under 1.7w is too thin for two beads (under 1w it may be dropped), a skin of an odd bead count past 2.8w leaves an open centre bead, a gap \
          under fuse_gap_mm fuses and one up to 1w is ambiguous, a start steeper than the limit prints in air, a taper sharper than min_taper_deg feathers",
     )];
 
@@ -311,9 +314,9 @@ fn layer_findings(
         let (body, region) = whose(region);
         seen.push(Seen { kind, body, region, loop_index, layer, level, at, value, numbers });
     };
-    // material narrower than two lines; both sides of a web find it, so the second is left out
+    // material too thin for two beads; both sides of a web find it, so the second is left out
     let mut found: Vec<kernel::Narrow> = Vec::new();
-    for n in kernel::narrow_stretches(regions, kernel::Side::Material, 2.0 * w, step, TOL).map_err(fail)? {
+    for n in kernel::narrow_stretches(regions, kernel::Side::Material, TWO_BEADS_FROM * w, step, TOL).map_err(fail)? {
         if twin(&found, &n, w) {
             continue;
         }
@@ -327,17 +330,22 @@ fn layer_findings(
         };
         push(kind, n.region, n.loop_index, n.at, n.min_width, numbers);
     }
-    // skins of one thickness that are not a whole number of wall pairs
+    // skins that print as an odd count of beads
     let mut found: Vec<kernel::Narrow> = Vec::new();
-    for n in kernel::narrow_stretches(regions, kernel::Side::Material, BEAD_PAIRS * 2.0 * w, step, TOL).map_err(fail)? {
-        if n.min_width < 2.0 * w - TOL || twin(&found, &n, w) {
+    for n in kernel::narrow_stretches(regions, kernel::Side::Material, BEAD_LINES * w, step, TOL).map_err(fail)? {
+        if n.min_width < TWO_BEADS_FROM * w - TOL || twin(&found, &n, w) {
             continue;
         }
         found.push(n);
-        let pairs = n.min_width / (2.0 * w);
-        if (pairs - pairs.round()).abs() * 2.0 * w > BEAD_SLACK * w {
-            let numbers =
-                PrintThroughNumbers { width_mm: Some(n.min_width), wall_pairs: Some(pairs), length_mm: Some(n.length), ..Default::default() };
+        let (beads, hint) = super::print_layers::beads(n.min_width, w);
+        if hint == BeadHint::OddBeads {
+            let numbers = PrintThroughNumbers {
+                width_mm: Some(n.min_width),
+                wall_pairs: Some(n.min_width / (2.0 * w)),
+                beads: Some(beads),
+                length_mm: Some(n.length),
+                ..Default::default()
+            };
             push(Kind::OpenCentreBead, n.region, n.loop_index, n.at, n.min_width, numbers);
         }
     }
@@ -441,7 +449,7 @@ fn card(g: Group, body: String, plane: &Plane, rules: Rules) -> PrintThroughFind
         ),
         Kind::NarrowWall => (
             format!(
-                "This material is {} mm wide, under two {} mm lines: the outer wall opens into separate paths and shows on the skin.",
+                "This material is {} mm wide, too thin for two {} mm beads: it prints as gap fill, or its outer wall opens into separate paths and shows on the skin.",
                 mm(f.value),
                 mm(w)
             ),
@@ -454,19 +462,20 @@ fn card(g: Group, body: String, plane: &Plane, rules: Rules) -> PrintThroughFind
             },
         ),
         Kind::OpenCentreBead => {
-            // up to the next whole pair: thinning a skin to the pair below weakens it
-            let pairs = (n.wall_pairs.unwrap_or(1.0) - 1e-9).ceil().max(1.0);
+            // up to the next even count: thinning a skin weakens it
+            let beads = n.beads.unwrap_or(3);
+            let target = f64::from(beads + 1) * w;
             (
                 format!(
-                    "This skin is {} mm thick, {:.2} wall pairs of {} mm: the walls leave an open bead down its middle.",
+                    "This skin is {} mm thick, {} beads of {} mm: an odd count leaves an open bead or gap fill down its middle.",
                     mm(f.value),
-                    n.wall_pairs.unwrap_or(0.0),
-                    mm(2.0 * w)
+                    beads,
+                    mm(w)
                 ),
                 PrintThroughFix {
                     action: FixAction::WholeWalls,
-                    text: format!("Thicken it to the next whole number of wall pairs: {} mm.", mm(pairs * 2.0 * w)),
-                    target_mm: Some(pairs * 2.0 * w),
+                    text: format!("Thicken it to an even number of beads: {} mm.", mm(target)),
+                    target_mm: Some(target),
                     taper_deg: None,
                     fade_mm: None,
                 },
