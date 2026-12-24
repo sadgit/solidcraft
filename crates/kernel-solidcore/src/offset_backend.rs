@@ -44,6 +44,10 @@ pub(crate) fn refused(op: &str, wall: Option<f64>, e: SmError) -> KernelError {
         }
         // How much room the wall needs and how much the kernel found (#27213).
         SmError::WallLeavesNoRoom { wall, needs, deepest, unproved } => KernelError::Invalid(no_room_words(op, wall, needs, deepest, unproved)),
+        // A solid shrunk past its largest inner ball (#39494).
+        SmError::Empty if op == "offset" => {
+            KernelError::Invalid(format!("{op}: nothing is left of the body when its faces move in that far; use a smaller distance"))
+        }
         // The walls just meet: thinner they stay apart, thicker they cross and merge.
         SmError::WallsTouch => {
             let wall = wall.map(|t| format!(" {t} mm")).unwrap_or_default();

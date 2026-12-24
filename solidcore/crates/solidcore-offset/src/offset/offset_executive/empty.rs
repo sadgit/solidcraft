@@ -126,6 +126,16 @@ pub(super) fn remove(
     if faces.is_empty() {
         return Ok(());
     }
+    take_out(k, b, &faces, notifications)
+}
+
+/// Deletes the faces `faces` of `b`, notifying under the offset result's identities.
+pub(super) fn take_out(
+    k: &mut Kernel,
+    b: &mut Brep,
+    faces: &[FaceId],
+    notifications: &mut OffsetNotifications<'_>,
+) -> Result<()> {
     let mut stores = NotificationStores {
         records: &mut *notifications.records,
         attributes: &mut *notifications.attributes,
@@ -133,7 +143,7 @@ pub(super) fn remove(
     };
     NotifyState::from_kernel_stores(&mut stores).with_kernel_env(k, |k, env| {
         let editing = b.editing_enabled();
-        bp5::remove_faces_notified(k, b, editing, &faces, env)
+        bp5::remove_faces_notified(k, b, editing, faces, env)
     })?;
     b.refresh_cached_topology();
     Ok(())

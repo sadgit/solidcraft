@@ -16,7 +16,8 @@
 //! unported dependency still propagates. No recursion.
 //!
 //! Not in the fork (solidcraft#32440): `solid_where_hollow`, points that every correct shell
-//! hollows, tried against the regions an inset keeps.
+//! hollows, tried against the regions an inset keeps. Nor (solidcraft#39494)
+//! `nearer_than_wall`, the proof that a region is no part of an inset.
 
 use super::p1::{solve_original_brep_point, OriginalKeys};
 use crate::error::offset::OffsetFailure;
@@ -90,6 +91,62 @@ pub(super) fn is_cavity_region(
     body.set_editing_enabled(previous);
     let (behind, ahead) = status?;
     Ok(behind > 0 && ahead == 0)
+}
+
+/// (not upstream, solidcraft#39494) Whether finite region `region` of the merged inset `result`
+/// of the solid `body` by `wall` is proved to be no part of the inset: the body's boundary is
+/// nearer than `wall` to a point inside one of the region's faces.
+///
+/// An inset holds only points at least `wall` from the body's boundary (a sharp one lies inside
+/// the rounded one), and so does its closure, so no face of it has such a point. Past the largest
+/// ball the body holds, the offsets of opposite faces have passed through each other and the
+/// merge closes the space between them: its faces lie nearer than `wall` to the faces they
+/// crossed. A face with no internal point or no nearest point proves nothing.
+///
+/// For a body with no face left open: the copy of an open face lies on the body itself.
+///
+/// # Errors
+///
+/// Those of the topology queries and the body's point solve.
+pub(super) fn nearer_than_wall(
+    kernel: &Kernel,
+    body: &mut Brep,
+    cache: &(BrepCache, OriginalKeys),
+    result: &mut Brep,
+    region: RegionId,
+    wall: f64,
+) -> Result<bool> {
+    let previous = body.editing_enabled();
+    body.set_editing_enabled(false);
+    let nearer = face_point_nearer(kernel, body, cache, result, region, wall);
+    body.set_editing_enabled(previous);
+    nearer
+}
+
+/// The search of [`nearer_than_wall`], the body's editing disabled by its caller.
+fn face_point_nearer(
+    kernel: &Kernel,
+    body: &mut Brep,
+    cache: &(BrepCache, OriginalKeys),
+    result: &mut Brep,
+    region: RegionId,
+    wall: f64,
+) -> Result<bool> {
+    for shell in result.region(region)?.get_shells(None, |_, _| Ok(false))? {
+        for fu in result.shell(shell)?.get_faceuses()? {
+            let Some(f) = result.faceuse(fu)?.face else {
+                continue;
+            };
+            let Some(point) = ignored(face::calculate_an_internal_point(kernel, result, f))? else {
+                continue;
+            };
+            let slack = CLEAR * body.tolerance().max(result.face(f)?.tolerance);
+            if on_body(kernel, body, cache, point, wall - slack)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The counts of the region's faces with the body's face `wall` behind them and ahead

@@ -257,6 +257,13 @@ but nothing outside its tests calls it yet.
 built there, its offset face comes out inside out and the executive's lamina-edge test takes it
 away, as upstream does (`offset_face_prefix`, `p2.rs`).
 
+**An inset that leaves nothing.** A solid holds no point farther from its boundary than the radius
+of its largest inner ball. Inset by more, the offsets of opposite faces pass through each other and
+the merge closes the space between them, which is no inset. Every point of an inset is at least the
+distance from the body's boundary, so a merged region with a face point nearer than that is not kept
+(`nearer_than_wall`, `offset_executive/cavity.rs`); where every region is such, the offset is a body
+without faces, `Error::Empty` in ops. A shell is not tested so: its open faces lie on the body.
+
 **In ops**, `Folds` becomes `Error::WallFolds { largest }` (`solidcore-ops/src/offset.rs`,
 `offset_refused`), the touching walls and the vanishing edge their own errors, and every other
 named reason a named `OffsetRefusal` with the face it names: `Collapses` passes on the distance

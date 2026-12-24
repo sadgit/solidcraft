@@ -2516,11 +2516,17 @@ impl OffsetExecutive {
             // reaching past a corner's two walls), the merge closes a region between them
             // outside the cavity, and kept it as a lump of its own
             let cavities = self.inset_cavities(kernel, original, &mut result)?;
+            if matches!(cavities, InsetKeeps::Nothing) {
+                let faces = bp1::faces(&result, None)?;
+                super::empty::take_out(kernel, &mut result, &faces, notifications)?;
+                let _ = self.take_offset_brep();
+                return Ok(result);
+            }
             // cpp:1009–1027: label the regions only when MakeManifold succeeds.
             if crate::error::ignored(crate::topology::brep::p5::make_manifold(
                 kernel,
                 &mut result,
-                cavities.as_deref(),
+                cavities.regions(),
                 false,
             ))?
             .is_some()
@@ -3194,7 +3200,13 @@ impl OffsetExecutive {
             // the body's point solves are not run for it, nor the live classification
             // whose trims, caches and tolerance growth they would leave on `result`.
             let cavities = self.inset_cavities(kernel, original, &mut result)?;
-            let select = cavities.is_some();
+            if matches!(cavities, InsetKeeps::Nothing) {
+                let faces = bp1::faces(&result, None)?;
+                super::empty::take_out(kernel, &mut result, &faces, notifications)?;
+                let _ = self.take_offset_brep();
+                return Ok(result);
+            }
+            let select = cavities.regions().is_some();
             // (not upstream, #18570) a local operation (Offset Face, Draft) keeps the body's
             // cavities: `make_manifold` with no regions given keeps every finite region and
             // deletes the faces between two of them, the walls of a hollowed body's cavity
@@ -3239,7 +3251,7 @@ impl OffsetExecutive {
             } else {
                 (Vec::new(), false)
             };
-            let keep = if let Some(cavities) = cavities.as_deref() {
+            let keep = if let Some(cavities) = cavities.regions() {
                 Some(cavities)
             } else if has_winding || !material.is_empty() {
                 Some(material.as_slice())
@@ -3329,45 +3341,67 @@ impl OffsetExecutive {
         })?
     }
 
-    /// WR-667 (tangency-labs/smlib@37af643): the finite regions of an inset's merged offset
-    /// `result` that are cavity ([`super::cavity::is_cavity_region`]), the regions an inset
-    /// keeps; `None` (every finite region kept) for an outset, an operation other than a
-    /// solid offset, fewer than two finite regions, or when every finite region or none is
-    /// cavity. Where the body is no thicker than the wall, or an offset reaches past a corner
-    /// of the body, two offsets cross and the merge closes a region between them that is no
-    /// cavity: its faces have no body face the wall behind them, or have one ahead.
+    /// WR-667 (tangency-labs/smlib@37af643): which finite regions of an inset's merged offset
+    /// `result` the inset keeps: those that are cavity ([`super::cavity::is_cavity_region`]).
+    /// Every one for an outset, an operation other than a solid offset, or when every finite
+    /// region or none is cavity. Where the body is no thicker than the wall, or an offset
+    /// reaches past a corner of the body, two offsets cross and the merge closes a region
+    /// between them that is no cavity: its faces have no body face the wall behind them, or have
+    /// one ahead.
     ///
-    /// Only a choice between two or more finite regions can select anything: with one,
-    /// `make_manifold` keeps it whether it is cavity or not (a lone cavity region is every
-    /// region; a lone other region leaves no cavity to keep), so the body's point solves are
-    /// not run for it, nor the live classification whose trims, caches and tolerance growth
-    /// they would leave on `result`.
+    /// (not upstream, solidcraft#39494) A region proved nearer to the solid than the wall
+    /// ([`super::cavity::nearer_than_wall`]) is never cavity, and where every one is, nothing
+    /// is left ([`InsetKeeps::Nothing`]): a plate inset by more than half its thickness came back as
+    /// the space between its two offsets that had passed through each other.
+    ///
+    /// A lone finite region gets that proof alone, on a copy of `result`: there is nothing to
+    /// select from, and the trims, caches and tolerance growth of the queries stay off it.
     ///
     /// # Errors
     ///
-    /// Those of the body's point-solve cache and of the classification (SER).
+    /// Those of the body's point-solve cache, of the copy and of the classification (SER).
     fn inset_cavities(
         &self,
         kernel: &mut Kernel,
         original: &mut Brep,
         result: &mut Brep,
-    ) -> Result<Option<Vec<RegionId>>> {
+    ) -> Result<InsetKeeps> {
         if !(self.inset() && self.operation() == OffsetOperation::SolidOffset) {
-            return Ok(None);
+            return Ok(InsetKeeps::Every);
         }
         let infinite = result.infinite_region();
         let finite: Vec<RegionId> = bp1::regions(result, None)?
             .into_iter()
             .filter(|&region| Some(region) != infinite)
             .collect();
-        if finite.len() < 2 {
-            return Ok(None);
+        let wall = self.offset_distance().abs();
+        // an open face's copy lies on the body, and a sheet's offset solid holds the sheet
+        let provable = self.shell_faces().is_empty()
+            && !self.create_offset_solid()
+            && brep_is_manifold_solid(original)?;
+        if finite.is_empty() || (finite.len() == 1 && !provable) {
+            return Ok(InsetKeeps::Every);
         }
         let cache = super::p1::make_original_brep_cache(kernel, original)?;
+        if let &[region] = finite.as_slice() {
+            let mut copy = result.clone_standing_for_self()?;
+            let nearer =
+                super::cavity::nearer_than_wall(kernel, original, &cache, &mut copy, region, wall)?;
+            return Ok(if nearer {
+                InsetKeeps::Nothing
+            } else {
+                InsetKeeps::Every
+            });
+        }
         let mut cavities = Vec::new();
-        let mut other = false;
-        for region in finite {
-            if super::cavity::is_cavity_region(
+        let (mut other, mut proved) = (0_usize, 0_usize);
+        for &region in &finite {
+            if provable
+                && super::cavity::nearer_than_wall(kernel, original, &cache, result, region, wall)?
+            {
+                proved += 1;
+                other += 1;
+            } else if super::cavity::is_cavity_region(
                 kernel,
                 original,
                 &cache,
@@ -3377,10 +3411,16 @@ impl OffsetExecutive {
             )? {
                 cavities.push(region);
             } else {
-                other = true;
+                other += 1;
             }
         }
-        Ok((other && !cavities.is_empty()).then_some(cavities))
+        Ok(if proved == finite.len() {
+            InsetKeeps::Nothing
+        } else if other > 0 && !cavities.is_empty() {
+            InsetKeeps::These(cavities)
+        } else {
+            InsetKeeps::Every
+        })
     }
 
     /// Not upstream (WR-346): whether the face of original edge use `radial` collapsed.
@@ -7107,6 +7147,26 @@ fn select_radial(
         Ok((!marked.contains(&mate)).then_some(mate))
     } else {
         Ok(Some(radial))
+    }
+}
+
+/// The finite regions of a merged inset it keeps ([`OffsetExecutive::inset_cavities`]).
+enum InsetKeeps {
+    /// Every one.
+    Every,
+    /// These, the others dropped.
+    These(Vec<RegionId>),
+    /// None: the inset is empty.
+    Nothing,
+}
+
+impl InsetKeeps {
+    /// The regions to keep, where they are a choice.
+    fn regions(&self) -> Option<&[RegionId]> {
+        match self {
+            Self::These(regions) => Some(regions),
+            Self::Every | Self::Nothing => None,
+        }
     }
 }
 

@@ -9078,6 +9078,72 @@ fn a_block_offsets_as_a_solid_sharp_or_rounded() {
     assert_eq!(p.to_smb(false).unwrap(), before);
 }
 
+/// (solidcraft#39494) A solid shrunk with its edges rounded past its largest inner ball: nothing
+/// is left, so the offset is empty and the body stays as it came in. The offsets of its opposite
+/// faces had passed through each other and came back as a solid (17 x 7 x 1 for the plate by
+/// 1.5). Just short of half the thickness the plate still shrinks.
+#[test]
+fn a_solid_shrunk_past_half_its_thickness_leaves_nothing() {
+    all_fixes();
+    let plate = || make_box([0.0; 3], [20.0, 10.0, 2.0]).unwrap();
+    let x = plate();
+    offset_solid(&x, -0.9, true).unwrap();
+    assert!(rel(volume(&x), 18.2 * 8.2 * 0.2) < 1e-9);
+    // the rod's offsets pass each other across two of its sizes, the cube's across all three
+    for (what, x, d) in [
+        ("plate", plate(), -1.1),
+        ("plate", plate(), -1.5),
+        ("rod", make_box([0.0; 3], [20.0, 2.0, 2.0]).unwrap(), -1.1),
+        ("cube", make_box([0.0; 3], [2.0; 3]).unwrap(), -1.1),
+        ("disc", make_cylinder([0.0; 3], 10.0, 2.0).unwrap(), -1.1),
+    ] {
+        let before = x.to_smb(false).unwrap();
+        assert_eq!(offset_solid(&x, d, true), Err(Error::Empty), "{what} {d}");
+        assert_eq!(x.to_smb(false).unwrap(), before, "{what} {d}");
+    }
+}
+
+/// (solidcraft#39494) A block grown by more than half the thickness of its closed cavity, its
+/// edges rounded: the cavity closes and the block is Steiner's, without a void.
+#[test]
+fn a_block_grown_past_its_cavitys_half_thickness_closes_the_cavity() {
+    all_fixes();
+    let block = make_box([0.0; 3], [40.0, 30.0, 20.0]).unwrap();
+    let hollow = make_box([10.0, 10.0, 9.0], [20.0, 10.0, 2.0]).unwrap();
+    let x = crate::boolean::boolean(block, hollow, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    offset_solid(&x, 1.5, true).unwrap();
+    let (a, b, c, d) = (40.0, 30.0, 20.0, 1.5);
+    let want = a * b * c
+        + 2.0 * d * (a * b + b * c + c * a)
+        + PI * d * d * (a + b + c)
+        + 4.0 / 3.0 * PI * d * d * d;
+    assert!(rel(volume(&x), want) < 1e-9, "{} vs {want}", volume(&x));
+    x.check_solid().unwrap();
+}
+
+/// (solidcraft#39494) A 40 x 40 x 2 plate with a 20 x 20 boss through it to z 20, shrunk by 1.5
+/// with its edges rounded: the plate goes and the boss stays. At `s` below the plate's top the
+/// boss's inset is a square of half width 10 - sqrt(1.5^2 - s^2), the ball rolling about the
+/// boss's foot, from its floor at s = 0.5 up to the top, and 17 x 17 above.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle
+fn a_thin_plate_shrinks_away_from_the_boss_on_it() {
+    all_fixes();
+    let plate = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 2.0]).unwrap();
+    let boss = make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 20.0]).unwrap();
+    let x = crate::boolean::boolean(plate, boss, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    offset_solid(&x, -1.5, true).unwrap();
+    let root = 0.5 * (0.5 * 2.0f64.sqrt() + 2.25 * (1.0f64 / 3.0).asin());
+    let foot = 4.0 * (102.25 * 0.5 - 20.0 * root - 0.125 / 3.0);
+    let want = foot + 17.0 * 17.0 * 16.5;
+    assert!(rel(volume(&x), want) < 1e-9, "{} vs {want}", volume(&x));
+    x.check_solid().unwrap();
+}
+
 /// The `l` x `h` plate in y = 0 (x across, z up) with its two corners on x = 0 rounded at
 /// `r`: four lines and two quarter circles, each tangent to the lines beside it.
 fn plate_with_round_corners(l: f64, h: f64, r: f64) -> Body {
