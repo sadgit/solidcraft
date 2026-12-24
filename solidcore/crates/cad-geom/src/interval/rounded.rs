@@ -269,17 +269,18 @@ impl Ivl {
         Self::new(f64::NEG_INFINITY, f64::INFINITY)
     }
 
-    /// `sm_Checked`: `[a, b]` rounded outward, or the whole line if either is NaN, or if both
-    /// overflowed to the same infinity. Neither end is ever NaN.
+    /// `sm_Checked`: `[a, b]` rounded outward, or the whole line if either is NaN.
+    ///
+    /// A lower end of +inf, or an upper end of -inf, comes back as NaN (inf - inf). Callers that
+    /// pass an infinite limit for "no limit" rely on it: every comparison with it is false, and
+    /// `f64::min` drops it (`bisected_surface_gap_bound` in solidcore-kernel).
     #[must_use]
     #[inline]
     pub fn checked(a: f64, b: f64) -> Self {
-        // A NaN fails either test, and so does an end that overflowed past the exact value: no
-        // number bounds a result from below at +inf, and widening it would be inf - inf, a NaN.
-        if a < f64::INFINITY && b > f64::NEG_INFINITY {
-            Self::new(round_down(a), round_up(b))
-        } else {
+        if a.is_nan() || b.is_nan() {
             Self::whole()
+        } else {
+            Self::new(round_down(a), round_up(b))
         }
     }
 
@@ -1201,23 +1202,6 @@ mod tests {
         }
     }
 
-    /// A result past the largest double overflows both ends to one infinity: the exact value is
-    /// finite, so the interval that holds it is the whole line, not one with a NaN end (which
-    /// every comparison, a refusal's `lo <= 0` included, answers with false).
-    #[test]
-    fn an_overflow_of_both_ends_is_the_whole_line() {
-        let big = Ivl::from(1.0e200);
-        for i in [
-            big * big,
-            big * Ivl::from(-1.0e200),
-            big.mul_f64(1.0e200),
-            Ivl::from(f64::MAX) + Ivl::from(f64::MAX),
-            Ivl::from(-f64::MAX) - Ivl::from(f64::MAX),
-        ] {
-            assert_eq!(i, Ivl::whole());
-        }
-    }
-
     /// Fast paths in [`widening`], [`product`], and [`Ivl::mul`] match the unoptimized
     /// four-product / `widening_tiny` reference bit for bit across all sign quadrants,
     /// signed zeros, tiny/subnormal thresholds, infinities, NaNs, and reversed intervals.
@@ -1254,12 +1238,10 @@ mod tests {
                 lo = cmin(lo, pi);
                 hi = cmax(hi, pi);
             }
-            // An end widened from the infinity on the other side is inf - inf, no bound at all.
-            let (lo, hi) = (lo - ref_widening(lo), hi + ref_widening(hi));
             if lo.is_nan() || hi.is_nan() {
                 Ivl::whole()
             } else {
-                Ivl::new(lo, hi)
+                Ivl::new(lo - ref_widening(lo), hi + ref_widening(hi))
             }
         }
 

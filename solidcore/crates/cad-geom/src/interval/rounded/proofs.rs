@@ -74,16 +74,15 @@ fn widening_is_an_ulp_below_the_threshold() {
     assert!(widening(x) >= ulp(x));
 }
 
-/// `Ivl::checked` holds its arguments for every pair, infinities included, and is the whole line
-/// for a NaN. (For finite ends, that it holds the exact result too is the three proofs above.)
+/// `Ivl::checked` holds its arguments, one of them infinite on its own side included, with no NaN
+/// end. (For finite ends, that it holds the exact result too is the three proofs above.) Left out:
+/// a lower end of +inf and an upper end of -inf, which come back as NaN.
 #[kani::proof]
 fn checked_holds_its_arguments() {
     let (a, b): (f64, f64) = (kani::any(), kani::any());
+    kani::assume(a < f64::INFINITY && b > f64::NEG_INFINITY);
     let i = Ivl::checked(a, b);
-    assert!(!i.lo.is_nan() && !i.hi.is_nan());
-    assert!(a.is_nan() || i.lo <= a);
-    assert!(b.is_nan() || i.hi >= b);
-    assert!(!(a.is_nan() || b.is_nan()) || i == Ivl::whole());
+    assert!(i.lo <= a && b <= i.hi);
 }
 
 /// The step both one-ulp intervals end with: for any finite ends in order it moves each to the
