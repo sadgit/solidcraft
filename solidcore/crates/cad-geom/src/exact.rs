@@ -51,3 +51,48 @@ pub fn diff_products_sign(a1: f64, b1: f64, a2: f64, b2: f64) -> Option<i32> {
         },
     })
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Every finite double is its significand times two to its exponent, bit for bit.
+    #[kani::proof]
+    fn significand_exponent_rebuilds_the_double() {
+        let x: f64 = kani::any();
+        kani::assume(x.is_finite());
+        let (m, e) = significand_exponent(x);
+        assert!(m < 1 << 53 && (-1074..=971).contains(&e));
+        let magnitude = if m >> 52 == 0 {
+            m
+        } else {
+            (((e + 1075) as u64) << 52) | (m & ((1 << 52) - 1))
+        };
+        assert!(magnitude == x.abs().to_bits());
+    }
+
+    /// `n 2^k`, `|n| <= 7`, `-4 <= k <= -1`, and the same number in sixteenths.
+    fn number() -> (f64, i64) {
+        let (n, k): (i8, u8) = (kani::any(), kani::any());
+        kani::assume(n >= -7 && n <= 7 && k < 4);
+        let sixteenths = i64::from(n) << k;
+        (sixteenths as f64 / 16.0, sixteenths)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn diff_products_sign_is_the_integer_sign() {
+        let ((a1, m1), (b1, n1), (a2, m2), (b2, n2)) = (number(), number(), number(), number());
+        let want = (m1 * n1 - m2 * n2).signum() as i32;
+        assert!(diff_products_sign(a1, b1, a2, b2) == Some(want));
+    }
+
+    /// No panic or integer overflow for any four doubles, NaN and infinities included.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn diff_products_sign_never_overflows() {
+        let [a1, b1, a2, b2]: [f64; 4] = kani::any();
+        let finite = a1.is_finite() && b1.is_finite() && a2.is_finite() && b2.is_finite();
+        assert!(diff_products_sign(a1, b1, a2, b2).is_some() == finite);
+    }
+}

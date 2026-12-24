@@ -1032,3 +1032,34 @@ impl Level {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+mod proofs {
+    use super::root;
+
+    /// In any forest of up to 6 nodes `root` ends, gives the node every parent chain leads to,
+    /// and its path halving changes no node's root.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn root_finds_the_root_and_keeps_every_other() {
+        const N: usize = 6;
+        let mut parent: [usize; N] = kani::any();
+        // a forest: a depth falls strictly toward each root
+        let depth: [u8; N] = kani::any();
+        for i in 0..N {
+            kani::assume(parent[i] < N);
+            kani::assume(parent[i] == i || depth[parent[i]] < depth[i]);
+        }
+        let climb = |up: &[usize; N], mut i: usize| {
+            for _ in 0..N {
+                i = up[i];
+            }
+            i
+        };
+        let (x, other): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(x < N && other < N);
+        let (want, before) = (climb(&parent, x), climb(&parent, other));
+        assert!(root(&mut parent, x) == want);
+        assert!(climb(&parent, other) == before);
+    }
+}

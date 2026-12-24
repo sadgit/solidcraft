@@ -209,7 +209,8 @@ impl Interval {
         (result.lo <= result.hi).then_some(result)
     }
 
-    /// The midpoint, calculated without overflow for finite endpoints.
+    /// The midpoint, calculated without overflow for finite endpoints. It lies between them, but
+    /// for ends under about 4.5e-308, whose halves round: there it may be one least double outside.
     pub fn midpoint(self) -> f64 {
         self.lo * 0.5 + self.hi * 0.5
     }

@@ -158,3 +158,27 @@ fn scale(k: i32) -> f64 {
     let k = k.clamp(-1022, 1023);
     f64::from_bits(((k + 1023) as u64) << 52)
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// `2^e <= |v| < 2^(e + 1)` for every finite nonzero `v`, subnormals included, and scaling
+    /// by [`scale`] brings it into `[2^-52, 4)`.
+    #[kani::proof]
+    fn exponent_and_scale_normalise_every_double() {
+        let v: f64 = kani::any();
+        kani::assume(v.is_finite() && v != 0.0);
+        let e = exponent(v);
+        assert!((-1074..=1023).contains(&e));
+        let power = if e >= -1022 {
+            ((e + 1023) as u64) << 52
+        } else {
+            1 << (e + 1074)
+        };
+        assert!(f64::from_bits(power) <= v.abs());
+        assert!(e == 1023 || v.abs() < 2.0 * f64::from_bits(power));
+        let b = v.abs() * scale(-e);
+        assert!(b >= 2.0_f64.powi(-52) && b < 4.0);
+    }
+}
