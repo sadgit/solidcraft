@@ -12467,6 +12467,25 @@ fn combine_cut_offset_round_edges() {
     assert_eq!(saved["offset_edges"], "round", "{saved}");
 }
 
+/// A tool shrunk past half its thickness leaves nothing to cut with (#39494): the cut is refused
+/// saying so and adds nothing. It cut the space between the tool's two crossed offsets before,
+/// 3 - 2 x 1.8 mm deep for this 3 mm tool. Shrunk by 1 mm the same tool still cuts 22 x 12 x 1.
+#[test]
+fn combine_cut_offset_round_that_leaves_no_tool_is_refused() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 20, "body_name": "Block"}));
+    run(&mut s, "solid.box", json!({"corner": [8, 13, 5], "length": 24, "width": 14, "height": 3, "body_name": "Pin"}));
+    let cut = |offset: f64| json!({"target": "Block", "tools": ["Pin"], "operation": "cut", "offset": offset, "offset_edges": "round"});
+    for offset in [-1.8, -2.3] {
+        let e = s.execute("solid.combine", &cut(offset)).unwrap_err().to_string();
+        assert!(e.contains("nothing is left"), "{offset}: {e}");
+        assert_eq!(s.doc.features.len(), 2, "nothing was added");
+    }
+    run(&mut s, "solid.combine", cut(-1.0));
+    let v = solidcraft_kernel::measure(&s.model.state().body("Block").unwrap().body).unwrap().volume;
+    assert!(rel(v, 32000.0 - 22.0 * 12.0) < 1e-9, "{v}");
+}
+
 /// Regression for #34848: when `solid.combine` cuts with a clearance offset whose grown tool body
 /// fails the kernel validity check, the cut must refuse with a message naming the offset and the
 /// tool body rather than leaving the target unchanged with "the cut removes no material; check
