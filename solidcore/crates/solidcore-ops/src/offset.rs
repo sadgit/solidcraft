@@ -1735,6 +1735,15 @@ fn sheet_status(e: SolidError, index: &dyn Fn(EntityRef) -> Option<RecordEntity>
 /// (the plain call's contract, [`finish_closed`]: its faces are offset surfaces, as
 /// [`thicken`]'s are).
 ///
+/// # Contract
+/// For a valid solid K facing out, checked over generated convex solids against closed forms in
+/// `tests/offset_solid_contract.rs`, which lists the cases that break it today:
+/// - grown, a convex K always has a result; shrunk by more than the largest ball it holds, none;
+/// - a result is one valid solid facing out (level 2), and can be written as a record;
+/// - its volume and area are the closed forms' (rounded, Steiner's formula);
+/// - rounded or shrunk, every point of its boundary is `|distance|` from K's;
+/// - a refusal leaves the body unchanged.
+///
 /// # Errors
 /// [`Error::Argument`] for a distance not finite, zero or past 1e6, or a body that is not a
 /// closed manifold solid; the kernel's refusals; those of [`finish_closed`].

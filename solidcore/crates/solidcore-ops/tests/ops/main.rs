@@ -135,6 +135,8 @@ mod offset_bent_sheet;
 mod offset_history;
 #[path = "../offset_over_features.rs"]
 mod offset_over_features;
+#[path = "../offset_solid_contract.rs"]
+mod offset_solid_contract;
 #[path = "../offset_split_step.rs"]
 mod offset_split_step;
 #[path = "../offset_surface.rs"]
