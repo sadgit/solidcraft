@@ -137,6 +137,8 @@ mod offset_history;
 mod offset_over_features;
 #[path = "../offset_solid_contract.rs"]
 mod offset_solid_contract;
+#[path = "../offset_solid_poses.rs"]
+mod offset_solid_poses;
 #[path = "../offset_split_step.rs"]
 mod offset_split_step;
 #[path = "../offset_surface.rs"]
