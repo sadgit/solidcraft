@@ -279,12 +279,15 @@ fn offset(part: &Body, pose: Option<&Pose>, d: f64, round: bool) -> Result<Outco
     })
 }
 
+/// The clause a pose breaks, and the numbers.
+type Finding = (&'static str, String);
+
 /// How `posed` differs from `drawn` in more than its pose: the clause and the numbers.
 fn differs(
     pose: &Pose,
     drawn: &Result<Outcome, String>,
     posed: &Result<Outcome, String>,
-) -> Option<(&'static str, String)> {
+) -> Option<Finding> {
     let (a, b) = match (drawn, posed) {
         (_, Err(e)) if e.starts_with(UNPOSED) => return Some(("pose", e.clone())),
         (Err(_), Err(_)) => return None,
@@ -311,7 +314,7 @@ fn differs(
 }
 
 /// One case's findings: each pose that differs, its clause and how; `None` for a part not built.
-fn run(n: u64) -> Option<(String, Vec<(&'static str, &'static str, String)>)> {
+fn run(n: u64) -> Option<(String, Vec<(&'static str, Finding)>)> {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     let mut r = Draw(n.wrapping_mul(0x1234_5678_9abc_def1));
     let part = Part::drawn(&mut r);
@@ -332,7 +335,7 @@ fn run(n: u64) -> Option<(String, Vec<(&'static str, &'static str, String)>)> {
         .iter()
         .filter_map(|p| {
             let posed = offset(&body, Some(p), d, round);
-            differs(p, &drawn, &posed).map(|(clause, how)| (p.name, clause, how))
+            differs(p, &drawn, &posed).map(|f| (p.name, f))
         })
         .collect();
     Some((case, found))
@@ -363,7 +366,7 @@ fn offset_solid_gives_the_same_answer_in_every_pose() {
                         break;
                     }
                     let r = std::panic::catch_unwind(|| run(n)).unwrap_or_else(|_| {
-                        Some(("panicked".into(), vec![("", "harness", String::new())]))
+                        Some(("panicked".into(), vec![("", ("harness", String::new()))]))
                     });
                     results.lock().unwrap().insert(n, r);
                 })
@@ -386,11 +389,13 @@ fn offset_solid_gives_the_same_answer_in_every_pose() {
             })
             .or_default() += 1;
         if !found.is_empty() {
-            let mut line = format!("case {n}: {case}");
-            for (pose, clause, how) in found {
-                line.push_str(&format!("\n    {pose}: {clause}: {how}"));
-            }
-            broken.insert(n, line);
+            let mut lines = vec![format!("case {n}: {case}")];
+            lines.extend(
+                found
+                    .iter()
+                    .map(|(p, (clause, how))| format!("    {p}: {clause}: {how}")),
+            );
+            broken.insert(n, lines.join("\n"));
         }
     }
     println!("as drawn: {tally:?}; {} depend on the pose", broken.len());
