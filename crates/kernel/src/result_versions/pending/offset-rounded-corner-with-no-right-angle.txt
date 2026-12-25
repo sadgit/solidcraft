@@ -1,0 +1,1 @@
+offset: a rounded offset of a corner with no right angle (two chamfers and the face between them, a wedge) meets its edges; its ball stopped short of one side (#39663)

@@ -337,6 +337,27 @@ fn far_side_reach(
     Ok((reach > generator + slack).then_some(reach))
 }
 
+/// (not upstream, #39663) How far, in degrees, the generator of a three-arc sphere sweeps
+/// about `axis` (unit, through `centre` and the pole) to cross the side opposite the pole, from
+/// that side's end `from` on the generator to its other end `to`: the triangle's angle at the
+/// pole. `None` where an end lies on the axis, so has no meridian.
+///
+/// `CreateSphereFromArcs` sweeps by that side's own length, 10% added. The two agree where the
+/// triangle's other sides are quarter turns, and there only: on the corner of a block between
+/// its top and two 45 degree chamfers the sides are 45, 45 and 60 degrees, the angle at the
+/// pole is `acos(1/sqrt 3)`, 54.74 degrees, and a sweep of 49.5 degrees stops short of the
+/// third side.
+fn sweep_at_pole(centre: Point3, axis: Vec3, from: Point3, to: Point3) -> Option<f64> {
+    use crate::math::det;
+    let square = |p: Point3| {
+        let off = p - centre;
+        (off - axis * off.dot(axis)).unitize().ok()
+    };
+    let (u, v) = (square(from)?, square(to)?);
+    let turn = det::atan2(u.cross(v).dot(axis), u.dot(v)).to_degrees();
+    Some(if turn < 0.0 { turn + 360.0 } else { turn })
+}
+
 /// (not upstream) The generator of a three-arc sphere run on along its great circle, from
 /// the pole `pole` past its other end `other` to `reach` degrees from the pole and 10% on
 /// (as the sweep's angle takes 10% on), short of the antipode, in the generator's own
@@ -721,7 +742,8 @@ impl BSplineSurface {
     /// The sphere through three arcs of a common center and radius (within `tol_3d`)
     /// (`CreateSphereFromArcs`): the largest arc is revolved about the axis through
     /// the center and the point it does not share with its larger neighbour, by 110%
-    /// of the neighbour's span (at most 360 degrees).
+    /// of the neighbour's span or, not upstream (#39663), of the arcs' angle at that point where
+    /// that is more (at most 360 degrees).
     ///
     /// Upstream's centre check compares the current frame's origin with a reference to
     /// itself, so it never fires and the sphere is built about the last examined arc's
@@ -844,12 +866,6 @@ impl BSplineSurface {
             ref_z_axis = ref_frame.z_axis();
         }
 
-        // Increase angle span by 10% to make sure it's big enough
-        angle_span *= 1.1;
-        if angle_span > 360.0 {
-            angle_span = 360.0;
-        }
-
         // Now find the non common point between the second largest and the gen curve
         let ends = |c: &SmCurve| -> Result<(Point3, Point3)> {
             let ivl = c.natural_interval();
@@ -922,6 +938,25 @@ impl BSplineSurface {
             z_axis = -z_axis;
         }
         let z_axis = z_axis.unitize_or_z();
+
+        // not upstream, #39663: the sweep covers the triangle's angle at the pole, where that
+        // is more than the length of the side opposite ([`sweep_at_pole`])
+        let common = if non_common_pnt == end1 { st1 } else { end1 };
+        let far_end = if common.distance(st2) < tol_3d {
+            end2
+        } else {
+            st2
+        };
+        if let Some(turn) = sweep_at_pole(ref_frame.origin(), z_axis, common, far_end) {
+            if turn > angle_span * 1.1 {
+                angle_span = turn;
+            }
+        }
+        // Increase angle span by 10% to make sure it's big enough
+        angle_span *= 1.1;
+        if angle_span > 360.0 {
+            angle_span = 360.0;
+        }
 
         // Make the Sphere as a SurfOfRevolution (of the generator's NURB data: a B-spline
         // or a circle; IsArc takes other kinds too, which have none to revolve)
@@ -2488,6 +2523,68 @@ mod tests {
             "{:?}",
             cause(&equator)
         );
+    }
+
+    /// #39663: the corner between a block's top and two 45 degree chamfers, whose sides are 45,
+    /// 45 and 60 degrees: the sphere holds all three. The angle at the generator's pole is
+    /// `acos(1/sqrt 3)`, 54.74 degrees, more than the side opposite and its 10%, and a sweep by
+    /// that side left the third one 0.13 off a sphere of radius 2.
+    #[test]
+    fn a_sphere_holds_the_sides_of_a_corner_with_no_right_angle() {
+        let k = Kernel::default();
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let n = [[0.0, 0.0, 1.0], [half, 0.0, half], [0.0, half, half]];
+        // the arc of radius 2 about the origin from the direction `a` to `b`
+        let side = |a: [f64; 3], b: [f64; 3]| {
+            let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let c = [0, 1, 2].map(|j| 2.0 * (a[j] + b[j]) / (1.0 + cos));
+            let w = det::sqrt(0.5 * (1.0 + cos));
+            arc3(a.map(|x| 2.0 * x), c, w, b.map(|x| 2.0 * x))
+        };
+        // every order and direction the caller may hand them in
+        for turn in 0..3 {
+            for flips in 0..8 {
+                let arcs: Vec<SmCurve> = (0..3)
+                    .map(|i| {
+                        let (a, b) = (n[(i + turn) % 3], n[(i + turn + 1) % 3]);
+                        if flips & (1 << i) == 0 {
+                            side(a, b)
+                        } else {
+                            side(b, a)
+                        }
+                    })
+                    .collect();
+                let sphere = BSplineSurface::create_sphere_from_arcs(&k, &arcs, 1e-6)
+                    .unwrap()
+                    .sphere;
+                let surface = crate::surface::surface::Surface::from(sphere);
+                let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+                let (lo, hi) = (domain.min(), domain.max());
+                // its points on a grid of steps under 0.03
+                let steps = 100;
+                let grid: Vec<Point3> = (0..=steps)
+                    .flat_map(|i| (0..=steps).map(move |j| (i, j)))
+                    .map(|(i, j)| {
+                        let at = |lo: f64, hi: f64, i: i32| {
+                            lo + (hi - lo) * f64::from(i) / f64::from(steps)
+                        };
+                        let uv = Point2::new(at(lo.x, hi.x, i), at(lo.y, hi.y, j));
+                        surface.evaluate_point(&k, uv).unwrap()
+                    })
+                    .collect();
+                for (i, arc) in arcs.iter().enumerate() {
+                    for t in 0..=10 {
+                        let t = arc.natural_interval().evaluate(f64::from(t) / 10.0);
+                        let p = arc.evaluate_point(&k, t).unwrap();
+                        let off = grid
+                            .iter()
+                            .map(|q| q.distance(p))
+                            .fold(f64::INFINITY, f64::min);
+                        assert!(off < 0.03, "turn {turn} flips {flips} side {i}: {off} off");
+                    }
+                }
+            }
+        }
     }
 
     /// WR-502: the four arcs get the sphere they lie on, where upstream refuses ("only
