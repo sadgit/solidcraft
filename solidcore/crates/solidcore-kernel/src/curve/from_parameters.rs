@@ -749,6 +749,22 @@ pub(crate) fn ellipse_form_is_exact(e: &Ellipse) -> Result<bool> {
     on_conic(&form, o, x, y, rx, ry, false)
 }
 
+/// Whether `nurbs` is proved on the circle of centre `o`, unit axes `x` and `y` and radius `r`,
+/// as [`record_of`] asks of a circle before it writes one ([`on_conic`]).
+///
+/// # Errors
+///
+/// Those of [`curve_on_quadrics_with_constants`].
+pub(crate) fn circle_is_exact(
+    nurbs: &BSplineCurve,
+    o: Point3,
+    x: Vec3,
+    y: Vec3,
+    r: f64,
+) -> Result<bool> {
+    on_conic(nurbs, o, x, y, r, r, true)
+}
+
 /// Whether `nurbs` lies on the plane and the sphere or elliptic cylinder of a conic
 /// ([`quadrics`]), to the rounding of checking it ([`curve_on_quadrics_with_constants`]). Each
 /// quadric's constant counts at the size of the terms it is computed from (`|n_i o_i|` summed;
