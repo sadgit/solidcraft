@@ -11,6 +11,9 @@
 //! with pockets, holes, bosses, rounds and chamfers. What it cannot see is a result wrong the
 //! same way in every pose; `offset_solid_contract.rs` checks against closed forms.
 //!
+//! The faults the draws found, each cut down to its smallest part, have a test of their own at the
+//! end.
+//!
 //! The draws are fixed by their case number. `SOLIDCORE_POSE_CASES=from..to` picks others.
 #![allow(
     clippy::unwrap_used,
@@ -341,9 +344,9 @@ fn run(n: u64) -> Option<(String, Vec<(&'static str, Finding)>)> {
     Some((case, found))
 }
 
-/// The cases below 30 whose answer depends on the pose today: 5 invalid as drawn and valid a tenth
-/// the size, 13 and 19 refused mirrored. A case that stops leaves this list; none joins it.
-const KNOWN: &[u64] = &[5, 13, 19];
+/// The cases below 30 whose answer depends on the pose today: none. A case that stops leaves this
+/// list; none joins it.
+const KNOWN: &[u64] = &[];
 
 #[test]
 fn offset_solid_gives_the_same_answer_in_every_pose() {
@@ -408,4 +411,107 @@ fn offset_solid_gives_the_same_answer_in_every_pose() {
     assert!(new.is_empty(), "{} differ:\n{}", new.len(), new.join("\n"));
     let mended: Vec<_> = known.iter().filter(|n| !broken.contains_key(n)).collect();
     assert!(mended.is_empty(), "take these out of KNOWN: {mended:?}");
+}
+
+/// A 40 x 30 x 15 block with the edges named (by the middle of each) rounded or chamfered by 1.
+fn blended(kind: Blend, middles: &[V3]) -> Body {
+    session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
+    let b = make_box([0.0; 3], [WIDE, DEEP, 15.0]).unwrap();
+    let order = b.own_order();
+    let edges: Vec<usize> = middles
+        .iter()
+        .map(|m| {
+            (0..12)
+                .find(|&e| {
+                    let at = b.edge_middle(&order, e).unwrap();
+                    (0..3).all(|j| (at[j] - m[j]).abs() < 1e-9)
+                })
+                .unwrap()
+        })
+        .collect();
+    if !edges.is_empty() {
+        let sizes = vec![1.0; edges.len()];
+        blend(&b, kind, &edges, &sizes, &[], Corners::Filled).unwrap();
+    }
+    b
+}
+
+/// `part` offset by `d` with rounded corners is built and valid as drawn, and alike in `pose`.
+fn alike(part: &Body, d: f64, pose: &Pose) {
+    let drawn = offset(part, None, d, true);
+    assert!(drawn.as_ref().is_ok_and(|o| o.valid), "by {d}: {drawn:?}");
+    let posed = offset(part, Some(pose), d, true);
+    let found = differs(pose, &drawn, &posed);
+    assert!(found.is_none(), "{} by {d}: {found:?}", pose.name);
+}
+
+const UP: V3 = [0.0, 0.0, 1.0];
+
+fn turned() -> Pose {
+    Pose::of("turned 30 degrees", UP, PI / 6.0, 1.0, [0.0; 3], false)
+}
+
+/// #39661: refused from about 800 mm away, the bounds on an edge's curvature too wide there.
+#[test]
+fn a_block_with_two_rounds_grows_a_metre_from_the_origin() {
+    let part = blended(Blend::Round, &[[40.0, 15.0, 15.0], [20.0, 30.0, 15.0]]);
+    let far = Pose::of("moved 1000", UP, 0.0, 1.0, [1000.0, 0.0, 0.0], false);
+    alike(&part, 0.5, &far);
+}
+
+/// #39662: refused once mirrored, the rounded corner's ball no longer known as one.
+#[test]
+fn a_mirrored_block_shrinks_past_its_rounds() {
+    let at_corner = [[0.0, 15.0, 15.0], [0.0, 0.0, 7.5], [20.0, 0.0, 15.0]];
+    let part = blended(Blend::Round, &at_corner);
+    let mirrored = Pose::of("mirrored", UP, 0.0, 1.0, [0.0; 3], true);
+    for d in [-0.5, -1.0, -1.5] {
+        alike(&part, d, &mirrored);
+    }
+}
+
+/// #39663: the corner between two chamfers and the top came out with a gap of 0.13 of the
+/// distance. The grown volume is Steiner's `V + A d + M d^2 + 4/3 pi d^3`, `M` half the sum of
+/// each edge's length by the angle its faces' normals turn.
+#[test]
+fn a_block_with_two_chamfers_grows_with_a_sound_corner() {
+    let part = blended(Blend::Chamfer, &[[40.0, 15.0, 15.0], [20.0, 30.0, 15.0]]);
+    let k = part.mass_properties(1e-9).unwrap();
+    // lengths by turn: square edges; the chamfers' two edges each (45 degrees); the edge between
+    // the chamfers (60 degrees, from (39, 29, 15) to (40, 30, 14))
+    let square = 2.0 * (40.0 + 30.0) + 15.0 + 3.0 * 14.0 + 39.0 + 29.0;
+    let slant = 2.0 * 2.0_f64.sqrt(); // a chamfer's two free ends meet the sides squarely
+    let eighth = 39.0 + 29.0 + 40.0 + 30.0;
+    let turn = PI / 2.0 * (square + slant) + PI / 4.0 * eighth + PI / 3.0 * 3.0_f64.sqrt();
+    for d in [0.05, 0.5, 2.0] {
+        let grown = offset(&part, None, d, true).unwrap();
+        assert!(grown.valid, "by {d}: {grown:?}");
+        let want = k.volume + k.area * d + 0.5 * turn * d * d + 4.0 / 3.0 * PI * d.powi(3);
+        let off = (grown.volume - want).abs() / want;
+        assert!(off < 1e-8, "by {d}: {} for {want}", grown.volume);
+        alike(&part, d, &turned());
+    }
+}
+
+/// #39664: refused once turned, the clearance of the hole read off boxes along x, y and z.
+#[test]
+fn a_turned_block_grows_over_its_hole() {
+    session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
+    let block = make_box([0.0; 3], [WIDE, DEEP, 15.0]).unwrap();
+    let hole = make_cylinder([10.0, 20.0, 0.0], 1.0, 15.0).unwrap();
+    let part = boolean(block, hole, BooleanOp::Subtract).unwrap().unwrap();
+    alike(&part, 1.25, &turned());
+}
+
+/// #39665: grown, but with no exact record, the circles about the origin's corner off their own
+/// curves by 1e-14.
+#[test]
+fn a_turned_block_grown_with_rounds_has_its_record() {
+    let part = blended(Blend::Round, &[]);
+    part.transform(&turned().m).unwrap();
+    for d in [0.05, 0.1, 0.5, 2.0] {
+        let b = part.copy().unwrap();
+        offset_solid(&b, d, true).unwrap();
+        assert!(b.to_record().is_ok(), "by {d}: {:?}", b.to_record().err());
+    }
 }

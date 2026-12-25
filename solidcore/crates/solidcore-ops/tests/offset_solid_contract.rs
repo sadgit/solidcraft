@@ -604,28 +604,15 @@ fn shrunk(case: &Case, clause: &str) -> Case {
 /// The cases below 250 that break the contract today, and the clause each breaks. A case that
 /// stops breaking it leaves this list; none joins it.
 ///
-/// - "built": a rounded offset inward by more than the solid's largest inner ball. The faces pass
-///   through each other and come out as a solid, where nothing is left.
-/// - "valid" (tetrahedra): a rounded corner's edges miss each other by more than the tolerance
-///   (tangency-labs/solidcraft#13705).
-///   Case 225 is refused with a bare status instead, though a grown solid always exists.
-/// - "record": a turned block grown and rounded by 0.1 or less.
+/// All are a rounded offset inward by more than the solid's largest inner ball: the faces pass
+/// through each other and come out as a solid, where nothing is left (#39494).
 const KNOWN: &[(u64, &str)] = &[
-    (6, "record"),
-    (24, "valid"),
-    (77, "valid"),
-    (110, "valid"),
     (123, "built"),
-    (132, "record"),
-    (140, "valid"),
     (169, "built"),
-    (173, "valid"),
     (176, "built"),
-    (196, "valid"),
     (203, "built"),
     (208, "built"),
     (209, "built"),
-    (225, "built"),
     (226, "built"),
     (227, "built"),
 ];
