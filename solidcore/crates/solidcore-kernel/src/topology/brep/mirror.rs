@@ -46,6 +46,13 @@
 //! frame's x axis onto the NURB's first meridian where it must); where it does not prove, the
 //! face takes upstream's copy. Recognition is not changed: no other surface becomes a torus.
 //!
+//! A ball patch stays a ball patch (not upstream, #39662). Its reflected surface is the bare
+//! net, on which `CopyAndAddAnalytics` finds no sphere, so a rounded corner's ball came back
+//! as a B-spline and an operation that reads its centre and radius (an offset inwards past the
+//! radius) refused it. The mirrored patch has the mirror image of the centre and the same
+//! radius, proved on the reflected net ([`BallPatch::create_certified`]); where that does not
+//! prove, the face takes upstream's copy.
+//!
 //! [`transform_matrix`] runs upstream's steps and branches in order: the low-work
 //! test (where its `AngleBetween` fails, `degenerate_low_work_transform` applies
 //! upstream's reading of the matrix only when the result passes the Level 2 check),
@@ -63,6 +70,7 @@ use crate::geom::matrix::Matrix;
 use crate::kernel::Kernel;
 use crate::math::{Vec3, EFF_ZERO, EFF_ZERO_RAD, HALF_PI};
 use crate::query::brep::BrepQuery;
+use crate::surface::ball_patch::BallPatch;
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::p2::{Surface, SurfaceKind};
 use crate::topology::brep::p1::{
@@ -203,10 +211,15 @@ fn mirror_in(
         // Copy pTmpSurface for new face, when possible as an analytic surface
         // (not upstream, #26246: a torus from the source's own numbers)
         // A proof that cannot be run keeps upstream's copy; only a stop ends the mirror.
-        let new_surface = match mirrored_torus(k, source, &tmp_surface, mirror_plane) {
-            Ok(Some(torus)) => torus,
-            Err(e) if e.is_cancelled() => return Err(e),
-            Ok(None) | Err(_) => tmp_surface.copy_and_add_analytics(k)?,
+        // (nor, #39662: a ball patch from its own centre and radius)
+        let new_surface = if let Some(ball) = mirrored_ball(source, &tmp_surface, mirror_plane) {
+            ball
+        } else {
+            match mirrored_torus(k, source, &tmp_surface, mirror_plane) {
+                Ok(Some(torus)) => torus,
+                Err(e) if e.is_cancelled() => return Err(e),
+                Ok(None) | Err(_) => tmp_surface.copy_and_add_analytics(k)?,
+            }
         };
         drop(tmp_surface);
         let mut modified = Vec::new();
@@ -266,6 +279,25 @@ fn mirror_in(
         result?;
     }
     Ok(())
+}
+
+/// Not upstream (#39662): the mirror image of the ball patch `source` on `mirrored`, its net
+/// reflected: the patch about the mirrored centre with the source's radius. `None` where
+/// `source` is no ball patch, or the reflected net does not prove on that sphere.
+fn mirrored_ball(
+    source: &Surface,
+    mirrored: &Surface,
+    mirror_plane: &Axis2Placement,
+) -> Option<Surface> {
+    let (SurfaceKind::BallPatch(ball), SurfaceKind::BSpline(net)) =
+        (source.kind(), mirrored.kind())
+    else {
+        return None;
+    };
+    let centre = mirror_plane.mirror_point(ball.centre());
+    BallPatch::create_certified(net, centre, ball.radius())
+        .ok()
+        .map(Surface::from)
 }
 
 /// Not upstream (#26246): the mirror image of the torus `source` on `mirrored`, its NURB
@@ -842,6 +874,54 @@ mod tests {
     use crate::math::det;
     use crate::primitive::api_primitives::create_box;
     use crate::topology::brep::p1;
+
+    /// #39662: a rounded corner's ball patch reflects to the ball patch about the mirrored
+    /// centre, on the reflected net; any other surface is left to the caller.
+    #[test]
+    fn a_reflected_ball_patch_stays_a_ball_patch() {
+        let k = Kernel::default();
+        let centre = Vec3::new(39.0, 29.0, 14.0);
+        let frame = Axis2Placement::new(centre, Vec3::X, Vec3::Y);
+        let quarter = crate::nurbs::b_spline_curve::BSplineCurve::create_circle_segment(
+            3,
+            &frame,
+            1.5,
+            0.0,
+            90.0,
+            crate::nurbs::b_spline_curve::NurbCircleParam::Quadratic,
+        )
+        .unwrap();
+        let net = crate::nurbs::b_spline_surface::BSplineSurface::create_surf_of_revolution(
+            &k,
+            &quarter,
+            centre,
+            Vec3::Y,
+            90.0,
+            false,
+            None,
+        )
+        .unwrap();
+        let ball = Surface::from(BallPatch::create_certified(&net, centre, 1.5).unwrap());
+        // the plane x = 2
+        let plane = Axis2Placement::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, Vec3::Z);
+        let reflected = ball.create_mirror_surface(&k, &plane).unwrap();
+        assert!(matches!(reflected.kind(), SurfaceKind::BSpline(_)));
+        let made = mirrored_ball(&ball, &reflected, &plane).expect("a ball patch");
+        let SurfaceKind::BallPatch(patch) = made.kind() else {
+            panic!("no ball patch")
+        };
+        assert!((patch.centre() - Vec3::new(-35.0, 29.0, 14.0)).length() < 1e-12);
+        assert_eq!(patch.radius(), 1.5);
+        // the net alone is no ball patch
+        assert!(mirrored_ball(&Surface::from(net), &reflected, &plane).is_none());
+        // and a net that is not the reflection does not prove
+        assert!(mirrored_ball(
+            &ball,
+            &ball.create_mirror_surface(&k, &frame).unwrap(),
+            &plane
+        )
+        .is_none());
+    }
 
     #[test]
     fn mirrors_a_box_in_a_plane_through_its_side() {
