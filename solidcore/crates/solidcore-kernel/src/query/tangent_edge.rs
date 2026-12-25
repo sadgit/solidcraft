@@ -157,7 +157,7 @@
 //! regular where `1 - d (u . k) > 0`, `k = (c'' - (c'' . c') c' / |c'|^2) / |c'|^2` the
 //! curvature vector (no Frenet frame: `k` is defined, and small, where the edge is straight),
 //! and folds over itself past it. On a piece of `t`, `c'` and `c''` are enclosed from the
-//! edge's NURBS form (`curve_derivs_over`) and the normals from the uses' `F` (as above), and
+//! edge's NURBS form (`curve_derivs_over_centred`) and the normals from the uses' `F` (as above), and
 //! `max over the arc of u . k` is bounded twice: from below by the arc's two ends (their
 //! enclosures' lower ends), or by `|k_p|` (`k_p` the projection of `k` on the arc's plane)
 //! where `k_p`'s direction is proved inside the arc; from above by `|k|` unless `k_p`'s
@@ -239,7 +239,7 @@
 //! off an end a knot line runs through) and `MAX_SPLITS` (12) times to bound it, on an explicit stack; each piece
 //! between the pcurves' knots evaluates at most `MAX_POINTS` (one million) points of a cross product of degree at most `MAX_DEGREE` (4096).
 
-use crate::blend::fillet_section::certificate::{curve_derivs_over, NurbsCurve};
+use crate::blend::fillet_section::certificate::{curve_derivs_over_centred, NurbsCurve};
 use crate::blend::fillet_section::definition_box::{
     definition_enclosable, definition_partials_over_box, definition_partials_over_box_centred,
     gn_def_face_of, CentredPartials, GnDefFace,
@@ -3530,7 +3530,9 @@ fn tube_bounds(
     margin: Option<f64>,
 ) -> Option<(f64, f64)> {
     let one = Ivl::from(1.0);
-    let ders = curve_derivs_over(cn, s, 2, None).ok()?;
+    // about the piece's own middle, so the bounds do not widen with the distance of the edge
+    // from the origin (#39661)
+    let ders = curve_derivs_over_centred(cn, s, 2, None).ok()?;
     let (d1, d2) = (ders.get(1)?, ders.get(2)?);
     let c1 = [d1.x, d1.y, d1.z];
     let c2 = [d2.x, d2.y, d2.z];
@@ -4738,6 +4740,42 @@ fn crease_keeps_its_side(
 mod tests {
     use super::*;
 
+    /// #39661: the curvature bound of a piece of an arc does not widen with the arc's distance
+    /// from the origin: a millionth of its value at most, 1000 away and 10000 away.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn an_arcs_tube_bound_is_as_narrow_far_from_the_origin() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam};
+        let bound = |away: f64| {
+            let at = Vec3::new(away, 0.3 * away, 0.0);
+            let frame =
+                Axis2Placement::new(at, Vec3::new(0.6, 0.8, 0.0), Vec3::new(-0.8, 0.6, 0.0));
+            let c = BSplineCurve::create_circle_segment(
+                3,
+                &frame,
+                1.0,
+                0.0,
+                90.0,
+                NurbCircleParam::Quadratic,
+            )
+            .unwrap();
+            let cn = NurbsCurve::of(&c).unwrap();
+            let (t0, t1) = (cn.u[cn.p], cn.u[cn.n]);
+            let s = Ivl::new(t0, t0 + (t1 - t0) / 1024.0);
+            tube_bounds(&cn, None, Ivl::from(1.0), s, None).unwrap().1
+        };
+        let near = bound(0.0);
+        assert!((1.0..1.02).contains(&near), "{near}");
+        for away in [1e3, 1e4] {
+            let far = bound(away);
+            assert!(
+                far >= 1.0 && far < near * (1.0 + 1e-6),
+                "{away}: {far} {near}"
+            );
+        }
+    }
+
     /// The circle gate of the tube check: a circle made as a conic (rational quadratic arcs) is
     /// an exact circle about its axis; a polynomial curve near it (as an imported part's fitted
     /// edge may be) is not, nor is the circle about another axis.
@@ -4867,7 +4905,7 @@ mod tests {
         let (t0, t1) = (cn.u[cn.p], cn.u[cn.n]);
         // |k| enclosed at one parameter, as tube_bounds reads it
         let kmag = |t: f64| -> Ivl {
-            let ders = curve_derivs_over(&cn, Ivl::from(t), 2, None).unwrap();
+            let ders = curve_derivs_over_centred(&cn, Ivl::from(t), 2, None).unwrap();
             let (d1, d2) = (ders[1], ders[2]);
             let (c1, c2) = ([d1.x, d1.y, d1.z], [d2.x, d2.y, d2.z]);
             let speed2 = dot(c1, c1);
