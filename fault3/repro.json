@@ -1,0 +1,10 @@
+{"commands":[
+  {"id":"sketch.create","params":{"plane":"XY"}},
+  {"id":"sketch.line","params":{"points":[[0,0],[40,0],[40,30],[0,30],[0,0]]}},
+  {"id":"sketch.finish","params":{}},
+  {"id":"solid.extrude","params":{"distance":20}},
+  {"id":"solid.chamfer","params":{"edges":[[40,15,20],[20,30,20]],"distance":0.5,"tangent_chain":false}},
+  {"id":"inspect.measure","params":{}},
+  {"id":"solid.fillet","params":{"edges":[[39.5,14.75,20]],"radius":1.72,"tangent_chain":false}},
+  {"id":"inspect.measure","params":{}}
+]}
