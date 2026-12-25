@@ -1,0 +1,7 @@
+{"commands":[
+  {"id":"sketch.create","params":{"plane":"XY"}},
+  {"id":"sketch.line","params":{"points":[[0,0],[40,0],[40,15],[0,0]]}},
+  {"id":"sketch.finish","params":{}},
+  {"id":"solid.extrude","params":{"distance":10}},
+  {"id":"solid.fillet","params":{"edges":[[20,0,0],[40,7.5,0],[20,7.5,0],[20,0,10],[40,7.5,10],[20,7.5,10],[0,0,5],[40,0,5],[40,15,5]],"radius":1}}
+]}
