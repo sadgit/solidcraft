@@ -44,7 +44,8 @@
 //! nothing else of the body within `d` of a dimple: each face but the top, the wall and the
 //! other end has a box apart from the dimple's grown by `d`, or lies on the top's side behind
 //! it and apart from the hole's column, or is a plane square to the axis further than `d`
-//! below the apex ([`clear`]). A hole that pinches with something else within `d` of a dimple
+//! below the apex ([`clear`]). The boxes are along the world's axes and swell on a turned body,
+//! so a face they do not part is tried again along its own directions ([`column::FaceHull`]). A hole that pinches with something else within `d` of a dimple
 //! is refused as its tube's fold (`OffsetFailure::TubeFolds`, naming its rim and the largest
 //! distance short of its radius): the dimple there is not the space the rim alone leaves.
 //! Anything else (an elliptic rim, a cone or B-spline wall, a top not square to the axis, an
@@ -53,8 +54,10 @@
 //! Deviations: none (no upstream counterpart). Any step that does not go through leaves the
 //! body to the executive unchanged; only a cancellation is passed on.
 
+mod column;
 mod corners;
 
+use self::column::{face_hull, Column};
 use super::consumed;
 use super::covered_recess::{edges_across, loop_count, outward_normal};
 use crate::curve::curve::Curve;
@@ -330,6 +333,21 @@ fn clear(k: &Kernel, b: &Brep, hole: &Hole, d: f64, tol: f64) -> Result<bool> {
             });
             if corners_behind && apart(&bx, &column) {
                 continue;
+            }
+            // the same two answers along the face's own directions, which turn with the body
+            if let Some(hull) = face_hull(k, b, f)? {
+                let up_to = |r: f64, h1: f64| Column {
+                    c,
+                    a,
+                    r,
+                    h0: h_star - d - tol,
+                    h1,
+                };
+                if hull.apart(&up_to(rho + d + tol, 2.0 * d + tol))
+                    || (hull.behind(c, a, tol) && hull.apart(&up_to(rho + tol, tol)))
+                {
+                    continue;
+                }
             }
             // a plane square to the axis further than d below the apex
             if let Some(p) = consumed::plane(b, f)? {

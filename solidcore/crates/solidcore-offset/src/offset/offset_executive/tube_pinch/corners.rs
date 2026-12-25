@@ -27,6 +27,7 @@
 
 use super::super::consumed;
 use super::super::covered_recess::{edges_across, outward_normal};
+use super::column::{face_hull, Column};
 use crate::curve::curve::Curve;
 use crate::error::EntityRef;
 use crate::geom::axis2_placement::Axis2Placement;
@@ -311,6 +312,21 @@ fn clear(k: &Kernel, b: &Brep, corner: &Corner, d: f64, tol: f64) -> Result<bool
             });
             if behind && apart(&bx, &col) {
                 continue;
+            }
+            // the same two answers along the face's own directions, which turn with the body
+            if let Some(hull) = face_hull(k, b, f)? {
+                let up_to = |r: f64, h1: f64| Column {
+                    c,
+                    a,
+                    r,
+                    h0: h_star - d - tol,
+                    h1,
+                };
+                if hull.apart(&up_to(reach + d + tol, 2.0 * d + tol))
+                    || (hull.behind(c, a, tol) && hull.apart(&up_to(reach + tol, tol)))
+                {
+                    continue;
+                }
             }
             return Ok(false);
         }
