@@ -85,3 +85,11 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "blend_contract"
+path = "tests/blend_contract.rs"
+
+[[test]]
+name = "blend_poses"
+path = "tests/blend_poses.rs"
