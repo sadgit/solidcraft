@@ -8443,6 +8443,33 @@ fn a_picked_concave_fillet_changes_its_radius_with_the_move_and_stays_tangent() 
     }
 }
 
+/// #39665: the 40 x 30 x 15 block with a corner at the origin, turned about it and grown with
+/// round edges, can be written out and read back. The round edges' end circles about the origin
+/// were off the plane of their own curves by the rounding of the block's coordinates, about
+/// 1e-14, and the record refused them ("a conic's NURBS is off its own frame and radii"). The
+/// volume is Steiner's, `V + S d + M d^2 + 4/3 pi d^3`: `S` = 4500, and `M` a quarter pi of the
+/// 340 of edges.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn a_turned_block_grown_with_round_edges_is_written_out() {
+    all_fixes();
+    for turn in [0.0, PI / 6.0, 1.0] {
+        for d in [0.05, 0.1, 0.5, 2.0] {
+            let b = make_box([0.0; 3], [40.0, 30.0, 15.0]).unwrap();
+            b.transform(&crate::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], turn).unwrap())
+                .unwrap();
+            offset_solid(&b, d, true).unwrap();
+            let grown = 18_000.0 + 4500.0 * d + 85.0 * PI * d * d + 4.0 / 3.0 * PI * d * d * d;
+            assert!(rel(volume(&b), grown) < 1e-9, "turned {turn}, by {d}");
+            let (record, _) = b
+                .to_record()
+                .unwrap_or_else(|e| panic!("turned {turn}, by {d}: {e:?}"));
+            let (back, _) = Body::from_record(&record, true).unwrap();
+            assert!(rel(volume(&back), grown) < 1e-9, "turned {turn}, by {d}");
+        }
+    }
+}
+
 /// A pick of a round and a plane: the plane moves and the round changes its radius. The
 /// fillet of [`l_prism_with_a_concave_fillet`] and the end x = 100 it ends on, by +2: the
 /// prism is 102 long and the fillet, which runs on along the moved end, has radius 12. The
