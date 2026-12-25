@@ -837,6 +837,67 @@ impl PolarConversion {
 
 // ---- the ellipse and circle -----------------------------------------------------------
 
+const OP_FRAME: &str = "curve::ellipse::p1::frame_on_curve";
+
+/// (not upstream, #39665) A circle's frame on the plane of its form `curve`'s control points,
+/// where `frame` does not prove on `curve` and that one does
+/// ([`circle_is_exact`](crate::curve::from_parameters::circle_is_exact)); `frame` itself
+/// otherwise.
+///
+/// The frame of a circle read off a cylinder comes from the cylinder's own origin and axis, the
+/// form from its net, so their planes differ by the rounding of the body's coordinates: about
+/// 1e-14 on the end of a small round of a turned block 40 long. Away from the world's origin the
+/// circle's exact record allows for that much; a circle about the origin has nothing of that
+/// size to allow for, and was refused. The control points hold the form's plane: its normal is
+/// theirs, and the centre and the x axis are dropped onto it, so the radius and the angles stay.
+///
+/// # Errors
+///
+/// Those of [`circle_is_exact`](crate::curve::from_parameters::circle_is_exact).
+pub(crate) fn frame_on_curve(
+    k: &Kernel,
+    curve: &BSplineCurve,
+    frame: Axis2Placement,
+    radius: f64,
+) -> Result<Axis2Placement> {
+    let count = u64::try_from(curve.number_control_points()?).ok();
+    crate::curve::curve::p3::charge_query_work(
+        k,
+        count.and_then(|n| n.checked_mul(512)?.checked_add(512)),
+        OP_FRAME,
+    )?;
+    let Some(nurb) = curve.gw_nurb() else {
+        return Ok(frame);
+    };
+    let [p0, p1, p2, ..] = nurb.cpts() else {
+        return Ok(frame);
+    };
+    let [p0, p1, p2] = [p0, p1, p2].map(|c| Vec3::new(c.x, c.y, c.z) / c.w);
+    let proved = |f: &Axis2Placement| {
+        let (o, x, y) = (f.origin(), f.x_axis(), f.y_axis());
+        crate::curve::from_parameters::circle_is_exact(curve, o, x, y, radius)
+    };
+    if proved(&frame)? {
+        return Ok(frame);
+    }
+    // (three points in line, or one at infinity, hold no plane)
+    let Ok(normal) = (p1 - p0).cross(p2 - p1).unitize() else {
+        return Ok(frame);
+    };
+    let normal = if normal.dot(frame.z_axis()) < 0.0 {
+        -normal
+    } else {
+        normal
+    };
+    let origin = frame.origin() + normal * (p0 - frame.origin()).dot(normal);
+    let x = frame.x_axis();
+    let Ok(x) = (x - normal * x.dot(normal)).unitize() else {
+        return Ok(frame);
+    };
+    let onto = Axis2Placement::new(origin, x, normal.cross(x));
+    Ok(if proved(&onto)? { onto } else { frame })
+}
+
 impl Ellipse {
     // ---- construction -----------------------------------------------------------------
 
@@ -2773,6 +2834,73 @@ mod tests {
             &EllipseOptions::default(),
         )
         .unwrap()
+    }
+
+    /// #39665: the quarter circle about the corner of a turned block grown by 0.05, its numbers
+    /// those the offset made. The frame read off the round's cylinder is 8e-15 off the plane of
+    /// the control points, and its centre is at the world's origin, where the exact proof allows no such rounding; on their
+    /// plane it proves, and a frame that proves already is kept as it is.
+    #[test]
+    fn a_small_arc_about_the_origin_is_framed_on_its_own_plane() {
+        use crate::curve::from_parameters::circle_is_exact;
+        let k = Kernel::default();
+        let w = 0.707_106_781_186_541_5;
+        let c = {
+            let at = |x: f64, y: f64, z: f64, w: f64| {
+                crate::nurbs::math::CPoint::new(x * w, y * w, z * w, w)
+            };
+            let points = vec![
+                at(
+                    7.105427357601e-15,
+                    3.5527136788005e-15,
+                    -0.05000000000634516,
+                    1.0,
+                ),
+                at(
+                    0.025000000000007513,
+                    -0.04330127018921909,
+                    -0.050000000006344206,
+                    w,
+                ),
+                at(
+                    0.024999999999992875,
+                    -0.04330127018922546,
+                    -6.343398459418707e-12,
+                    1.0,
+                ),
+            ];
+            let u = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            BSplineCurve::from_nurb(
+                crate::nurbs::crv_basic::Curve::new(points, 2, u).unwrap(),
+                3,
+                false,
+            )
+        };
+        let origin = Vec3::new(
+            -7.105427357601002e-15,
+            -3.552713678800501e-15,
+            -6.3452022162918445e-12,
+        );
+        let read = Axis2Placement::new(
+            origin,
+            Vec3::new(1.4210854715202382e-13, 7.105427357601191e-14, -1.0),
+            Vec3::new(0.5, -0.8660254037844387, 9.51946761173622e-15),
+        );
+        let r = 0.04999999999999996;
+        let exact = |f: &Axis2Placement| {
+            circle_is_exact(&c, f.origin(), f.x_axis(), f.y_axis(), r).unwrap()
+        };
+        assert!(!exact(&read));
+        let moved = frame_on_curve(&k, &c, read.clone(), r).unwrap();
+        assert!(exact(&moved));
+        assert!((moved.origin() - origin).length() < 1e-14);
+        assert!((moved.x_axis() - read.x_axis()).length() < 1e-12);
+        // a frame that proves is not touched
+        let again = frame_on_curve(&k, &c, moved.clone(), r).unwrap();
+        assert_eq!(again.origin(), moved.origin());
+        // nor is one of another radius
+        let wrong = frame_on_curve(&k, &c, read.clone(), 2.0 * r).unwrap();
+        assert_eq!(wrong.origin(), read.origin());
     }
 
     /// The refusal policy also accepts a valid mapping supplied by the turn-preserving

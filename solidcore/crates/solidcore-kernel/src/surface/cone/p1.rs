@@ -133,6 +133,7 @@
 
 use crate::curve::curve::p2::{CIRCLE_TYPE, LINE_TYPE};
 use crate::curve::curve::{Curve, CurveKind};
+use crate::curve::ellipse::p1::frame_on_curve;
 use crate::curve::ellipse::{Ellipse, EllipseOptions};
 use crate::curve::line::{BoundedLineOptions, Line};
 use crate::error::{
@@ -466,12 +467,16 @@ pub(crate) fn cone_iso_curve(
         let radius_max = end_vec.length();
         let radius = (radius_min + radius_mid + radius_max) / 3.0;
 
+        // not upstream, #39665: on the plane of the isoCurve's own control points
+        let frame = Axis2Placement::from_stored(center, cone_x_axis, cone_y_axis);
+        let frame = frame_on_curve(k, iso_curve, frame, radius)?;
+
         // create the circle using the isoCurve parameterization
         let circle = Ellipse::new_circle(
             k,
-            center,
-            cone_x_axis,
-            cone_y_axis,
+            frame.origin(),
+            frame.x_axis(),
+            frame.y_axis(),
             anal_interval,
             radius,
             &EllipseOptions {
