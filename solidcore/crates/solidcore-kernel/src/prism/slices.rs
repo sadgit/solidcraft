@@ -10,19 +10,19 @@
 //! References: Kulkarni & Dutta, "An accurate slicing procedure for layered manufacturing",
 //! *Computer-Aided Design* 28(9), 1996 (slicing the exact surfaces rather than a tessellation);
 //! Jamieson & Hacker, "Direct slicing of CAD models for rapid prototyping", *Rapid Prototyping
-//! Journal* 1(2), 1995 (sections read from the B-rep at each layer). The length bound on a Bézier
-//! (its chord below, its control polygon above) is Farin, *Curves and Surfaces for CAGD* (5th
-//! ed.), §5 (the hodograph's Bernstein form); a conic arc with a positive weight is convex and lies
-//! in the triangle of its control points, so the same two bound it.
+//! Journal* 1(2), 1995 (sections read from the B-rep at each layer). A segment's length is
+//! [`super::section_measure`]'s.
 //!
-//! Deviations: none (no upstream counterpart). No recursion: a segment's length halves its spans on
-//! an explicit stack of at most [`MAX_LENGTH_PIECES`] pieces; an island's start is found in at most
+//! Deviations: none (no upstream counterpart). No recursion: the nearest point of a
+//! free-form segment halves its spans on an explicit stack of at most [`MAX_NEAREST_PIECES`]
+//! pieces; an island's start is found in at most
 //! [`MAX_START_STEPS`] halvings.
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // NaN-refusing tests, kept as written
 
 use super::profile::{gamma, halves, point_of, regions_overlap, to_world, Region2, Seg2, H2};
 use super::section::plane_section_regions;
+use super::section_measure::{seg_length, sum as sum_lengths, Length};
 use crate::error::{Result, SolidError};
 use crate::eval::Frame;
 use crate::geom::vector3d::Point3;
@@ -39,10 +39,8 @@ pub const MAX_LEVELS: usize = 20_000;
 pub const MAX_PLACED_STARTS: usize = 1_000;
 /// The most halvings that place one island's start.
 pub const MAX_START_STEPS: usize = 64;
-/// The most pieces one segment's length halves its spans into.
-pub const MAX_LENGTH_PIECES: usize = 1 << 16;
-/// The relative width of the bound a segment's length is taken to.
-pub const LENGTH_RELATIVE: f64 = 1e-7;
+/// The most pieces the search for one segment's nearest point halves its spans into.
+pub const MAX_NEAREST_PIECES: usize = 1 << 16;
 
 fn invalid(reason: &'static str) -> SolidError {
     SolidError::InvalidInput {
@@ -213,7 +211,8 @@ pub fn plan_levels(span: [f64; 2], levels: &Levels) -> Result<Vec<(f64, [f64; 2]
 /// `InvalidInput` for a `tol` or `level_tol` that is not finite and positive, a frame whose axes
 /// are not orthonormal, and those of [`plan_levels`]; `Unsupported` for a region whose area or
 /// perimeter is not measured (a malformed segment); those of [`plane_section_regions`] at any
-/// level, the section's own refusal kept.
+/// level, the section's own refusal kept; [`SolidError::Cancelled`] and
+/// [`SolidError::OutOfFuel`] at any plane, a halving's included.
 pub fn slices_along(
     k: &Kernel,
     b: &Brep,
@@ -245,7 +244,7 @@ pub fn slices_along(
     let mut slices: Vec<Slice> = Vec::new();
     for (level, band) in plan {
         let regions = section_at(level)?;
-        slices.push(measure_slice(level, band, regions)?);
+        slices.push(measure_slice(k, level, band, regions)?);
     }
     let mut starts: Vec<IslandStart> = Vec::new();
     for (i, slice) in slices.iter().enumerate() {
@@ -264,7 +263,7 @@ pub fn slices_along(
             let lo = below.map_or(span[0], |s| s.level);
             let place = starts.len() < MAX_PLACED_STARTS;
             let (level, at) = if place {
-                place_start(&section_at, region, lo, slice.level, level_tol, tol)
+                place_start(&section_at, region, lo, slice.level, level_tol, tol)?
             } else {
                 (bracket(lo, slice.level), middle(region, tol))
             };
@@ -336,7 +335,7 @@ fn place_start(
     mut hi: f64,
     level_tol: f64,
     tol: f64,
-) -> (Bounded, Point2) {
+) -> Result<(Bounded, Point2)> {
     let mut track = region.clone();
     for _ in 0..MAX_START_STEPS {
         if !(hi - lo > level_tol) {
@@ -348,8 +347,12 @@ fn place_start(
         }
         // a plane within the section's own tolerance of a face (the island's foot, most often)
         // is refused by the section: the halving ends there, with the bracket it has proved
-        let Ok(probe) = section_at(mid) else {
-            break;
+        let probe = match section_at(mid) {
+            Ok(probe) => probe,
+            Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
+                return Err(e)
+            }
+            Err(_) => break,
         };
         let found = probe.into_iter().find(|q| share_area(q, &track, tol));
         match found {
@@ -360,11 +363,11 @@ fn place_start(
             None => lo = mid,
         }
     }
-    (bracket(lo, hi), middle(&track, tol))
+    Ok((bracket(lo, hi), middle(&track, tol)))
 }
 
 /// The section at `level` measured: its area, its perimeter and its loops.
-fn measure_slice(level: f64, band: [f64; 2], regions: Vec<Region2>) -> Result<Slice> {
+fn measure_slice(k: &Kernel, level: f64, band: [f64; 2], regions: Vec<Region2>) -> Result<Slice> {
     let mut region_areas = Vec::new();
     let mut region_perimeters = Vec::new();
     let mut loops = 0usize;
@@ -376,7 +379,7 @@ fn measure_slice(level: f64, band: [f64; 2], regions: Vec<Region2>) -> Result<Sl
             value: a.value,
             bound: a.bound,
         });
-        region_perimeters.push(region_perimeter(region)?);
+        region_perimeters.push(region_perimeter(k, region)?);
         loops = loops.saturating_add(1 + region.holes.len());
     }
     let area = sum(&region_areas);
@@ -405,91 +408,34 @@ fn sum(parts: &[Bounded]) -> Bounded {
 ///
 /// # Errors
 ///
-/// `Unsupported` for a malformed segment or one whose length does not tighten within
-/// [`MAX_LENGTH_PIECES`] pieces.
-pub fn region_perimeter(region: &Region2) -> Result<Bounded> {
+/// `Unsupported` for a malformed segment; those of [`seg_length`].
+fn region_perimeter(k: &Kernel, region: &Region2) -> Result<Bounded> {
     let mut parts = Vec::new();
     for lp in region.loops() {
         for seg in &lp.segs {
-            parts.push(
-                seg_length(seg).ok_or_else(|| refused("a segment whose length is not measured"))?,
-            );
+            parts.push(measured_length(k, seg)?);
         }
     }
-    Ok(sum(&parts))
+    let whole = sum_lengths(&parts);
+    Ok(Bounded {
+        value: whole.value,
+        bound: whole.bound,
+    })
 }
 
-/// The length of `seg` with a proved bound: a line's and an arc's in closed form; a Bézier's or a
-/// conic's between its chords and its control polygons, the spans halved until the two agree to
-/// [`LENGTH_RELATIVE`], the value taken as two thirds of the chords and one of the polygons. `None` for a malformed segment or one that does not tighten within
-/// [`MAX_LENGTH_PIECES`] pieces.
-#[must_use]
-pub fn seg_length(seg: &Seg2) -> Option<Bounded> {
-    match *seg {
-        Seg2::Line { a, b } => {
-            let value = det::hypot(b.x - a.x, b.y - a.y);
-            value.is_finite().then_some(Bounded {
-                value,
-                bound: 4.0 * f64::EPSILON * value,
-            })
-        }
-        Seg2::Arc { radius, sweep, .. } => {
-            let value = (radius * sweep).abs();
-            (value.is_finite() && radius >= 0.0).then_some(Bounded {
-                value,
-                bound: 4.0 * f64::EPSILON * value,
-            })
-        }
-        Seg2::Conic { w, .. } if !(w.is_finite() && w > 0.0) => None,
-        _ => {
-            let spans = seg.spans()?;
-            let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
-            let mut stack: Vec<Vec<H2>> = spans;
-            let mut pieces = 0usize;
-            while let Some(span) = stack.pop() {
-                let (chord, polygon) = chord_and_polygon(&span)?;
-                if polygon - chord <= LENGTH_RELATIVE * polygon.max(f64::MIN_POSITIVE) {
-                    lo += chord;
-                    hi += polygon;
-                    continue;
-                }
-                pieces = pieces.checked_add(1)?;
-                if pieces > MAX_LENGTH_PIECES {
-                    return None;
-                }
-                let (left, right) = halves(&span);
-                // the right half below the left on the stack: the left is taken first
-                stack.push(right);
-                stack.push(left);
-            }
-            let rounding = gamma(pieces.saturating_mul(4).saturating_add(8)) * hi;
-            // (2 chord + polygon) / 3 cancels the leading term of both errors (for a circular
-            // arc of angle θ the error falls from O(θ²) to O(θ⁴)); the bound is still the bracket
-            let value = (2.0 * lo + hi) / 3.0;
-            let bound = (hi - value).max(value - lo) + rounding;
-            (value.is_finite() && bound.is_finite()).then_some(Bounded { value, bound })
-        }
+/// The length of `seg` ([`seg_length`]), a malformed segment or a length that is not finite
+/// refused.
+fn measured_length(k: &Kernel, seg: &Seg2) -> Result<Length> {
+    let malformed = || refused("a segment whose length is not measured");
+    let spans = seg.spans().ok_or_else(malformed)?;
+    if spans.iter().flatten().any(|q| !(q[2] > 0.0)) {
+        return Err(malformed());
     }
-}
-
-/// A span's chord (first to last point) and its control polygon's length, its points projected
-/// from their homogeneous form. `None` for a weight that is not positive or a point not finite.
-fn chord_and_polygon(span: &[H2]) -> Option<(f64, f64)> {
-    if span.iter().any(|q| !(q[2] > 0.0)) {
-        return None;
+    let length = seg_length(k, seg, &spans)?;
+    if !(length.value.is_finite() && length.bound.is_finite()) {
+        return Err(malformed());
     }
-    let points: Vec<Point2> = span.iter().map(|q| point_of(*q)).collect();
-    if points.iter().any(|p| !(p.x.is_finite() && p.y.is_finite())) {
-        return None;
-    }
-    let (first, last) = (points.first()?, points.last()?);
-    let chord = det::hypot(last.x - first.x, last.y - first.y);
-    let polygon: f64 = points
-        .iter()
-        .zip(points.iter().skip(1))
-        .map(|(a, b)| det::hypot(b.x - a.x, b.y - a.y))
-        .sum();
-    Some((chord, polygon.max(chord)))
+    Ok(length)
 }
 
 // ---- measures of one section: narrow stretches, gaps, sharp corners, reach past the one below ----
@@ -639,16 +585,21 @@ fn seg_point_tangent(seg: &Seg2, t: f64) -> Option<(Point2, Vec2)> {
 
 /// Samples along every loop of `regions`, about `step` apart, each segment's at the middles of
 /// equal parameter steps.
-fn samples(regions: &[Region2], step: f64) -> Option<Vec<Sample>> {
+///
+/// # Errors
+///
+/// `Unsupported` for a malformed segment or more than [`MAX_SAMPLES`] samples; those of
+/// [`measured_length`].
+fn samples(k: &Kernel, regions: &[Region2], step: f64) -> Result<Vec<Sample>> {
     let mut out = Vec::new();
     for (r, region) in regions.iter().enumerate() {
         for (l, lp) in region.loops().enumerate() {
             for seg in &lp.segs {
-                let len = seg_length(seg)?.value;
+                let len = measured_length(k, seg)?.value;
                 let m = (len / step).ceil().max(1.0);
                 #[allow(clippy::cast_precision_loss)] // MAX_SAMPLES is small
                 if !(out.len() as f64 + m <= MAX_SAMPLES as f64) {
-                    return None;
+                    return Err(refused("a boundary not sampled"));
                 }
                 // a whole number in 1..=MAX_SAMPLES (checked above)
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -656,7 +607,8 @@ fn samples(regions: &[Region2], step: f64) -> Option<Vec<Sample>> {
                 for i in 0..n {
                     #[allow(clippy::cast_precision_loss)]
                     let t = (i as f64 + 0.5) / m;
-                    let (p, tan) = seg_point_tangent(seg, t)?;
+                    let (p, tan) = seg_point_tangent(seg, t)
+                        .ok_or_else(|| refused("a boundary not sampled"))?;
                     out.push(Sample {
                         region: r,
                         loop_index: l,
@@ -668,7 +620,7 @@ fn samples(regions: &[Region2], step: f64) -> Option<Vec<Sample>> {
             }
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 /// The nearest point of `seg` to `p` and its distance: in closed form on a line or an arc; on a
@@ -747,7 +699,7 @@ fn seg_nearest(seg: &Seg2, p: Point2, tol: f64) -> Option<(f64, Point2)> {
                     continue;
                 }
                 pieces = pieces.checked_add(1)?;
-                if pieces > MAX_LENGTH_PIECES {
+                if pieces > MAX_NEAREST_PIECES {
                     return None;
                 }
                 let (left, right) = halves(&span);
@@ -864,6 +816,7 @@ fn separation(c: Point2, p: Point2, q: Point2) -> Option<f64> {
 /// `InvalidInput` for a `limit`, `step` or `tol` that is not finite and positive; `Unsupported`
 /// for a malformed segment, more than [`MAX_SAMPLES`] samples, or a nearest point not found.
 pub fn narrow_stretches(
+    k: &Kernel,
     regions: &[Region2],
     side: Side,
     limit: f64,
@@ -877,7 +830,7 @@ pub fn narrow_stretches(
             ));
         }
     }
-    let all = samples(regions, step).ok_or_else(|| refused("a boundary not sampled"))?;
+    let all = samples(k, regions, step)?;
     let mut widths = Vec::new();
     for s in &all {
         let (r, c, contact) = ball(regions, s.p, s.t, side, limit * 0.5, tol)
@@ -1010,6 +963,7 @@ pub fn sharp_corners(regions: &[Region2], below: f64) -> Result<Vec<Corner>> {
 ///
 /// As [`narrow_stretches`], `min` may be zero.
 pub fn reach_beyond(
+    k: &Kernel,
     upper: &[Region2],
     lower: &[Region2],
     min: f64,
@@ -1025,7 +979,7 @@ pub fn reach_beyond(
     if lower.is_empty() {
         return Ok(Vec::new());
     }
-    let all = samples(upper, step).ok_or_else(|| refused("a boundary not sampled"))?;
+    let all = samples(k, upper, step)?;
     let mut dist = Vec::new();
     for s in &all {
         let d = match in_material(lower, s.p) {
@@ -1077,64 +1031,38 @@ pub fn reach_beyond(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::PI;
 
-    #[test]
-    fn a_line_and_an_arc_have_their_closed_form_lengths() {
-        let line = Seg2::Line {
-            a: Vec2::new(0.0, 0.0),
-            b: Vec2::new(3.0, 4.0),
-        };
-        let l = seg_length(&line).unwrap();
-        assert!((l.value - 5.0).abs() <= l.bound + 1e-15);
-        let arc = Seg2::Arc {
-            center: Vec2::new(1.0, 1.0),
-            radius: 2.0,
-            start: 0.3,
-            sweep: -PI,
-        };
-        let a = seg_length(&arc).unwrap();
-        assert!((a.value - 2.0 * PI).abs() <= a.bound + 1e-15);
+    fn kernel() -> Kernel {
+        Kernel::new(&crate::kernel::KernelOptions::default())
     }
 
-    /// A conic of weight cos(θ/2) over the arc's tangent triangle is the arc itself, so its length
-    /// is the arc's; a cubic that is a straight line evenly parametrised is the line's length.
+    /// A start's placing passes a cancelled halving on, and keeps its bracket at a refused one.
     #[test]
-    fn a_conic_quarter_circle_and_a_straight_cubic_have_their_lengths() {
-        let w = det::cos(PI / 4.0);
-        let conic = Seg2::Conic {
-            a: Vec2::new(1.0, 0.0),
-            apex: Vec2::new(1.0, 1.0),
-            b: Vec2::new(0.0, 1.0),
-            w,
-        };
-        let c = seg_length(&conic).unwrap();
-        assert!((c.value - PI / 2.0).abs() <= c.bound + 1e-12, "{c:?}");
-        assert!(c.bound < 1e-6);
-        let cubic = Seg2::Cubic {
-            p0: Vec2::new(0.0, 0.0),
-            p1: Vec2::new(1.0, 0.0),
-            p2: Vec2::new(2.0, 0.0),
-            p3: Vec2::new(3.0, 0.0),
-        };
-        let q = seg_length(&cubic).unwrap();
-        assert!((q.value - 3.0).abs() <= q.bound + 1e-15);
+    fn a_cancelled_halving_is_no_refused_plane() {
+        let island = rect(0.0, 0.0, 1.0, 1.0);
+        let cancelled = |_: f64| Err(SolidError::Cancelled { operation: OP });
+        let r = place_start(&cancelled, &island, 0.0, 1.0, 1e-5, 1e-7);
+        assert!(matches!(r, Err(SolidError::Cancelled { .. })), "{r:?}");
+        let refusing = |_: f64| Err(refused("a plane on a face"));
+        let (level, _) = place_start(&refusing, &island, 0.0, 1.0, 1e-5, 1e-7).unwrap();
+        assert_eq!((level.value, level.bound), (0.5, 0.5));
     }
 
     #[test]
     fn hostile_segments_and_plans_are_refused() {
+        let k = kernel();
         let conic = Seg2::Conic {
             a: Vec2::new(1.0, 0.0),
             apex: Vec2::new(1.0, 1.0),
             b: Vec2::new(0.0, 1.0),
             w: -1.0,
         };
-        assert!(seg_length(&conic).is_none());
+        assert!(measured_length(&k, &conic).is_err());
         let nan = Seg2::Line {
             a: Vec2::new(f64::NAN, 0.0),
             b: Vec2::new(1.0, 0.0),
         };
-        assert!(seg_length(&nan).is_none());
+        assert!(measured_length(&k, &nan).is_err());
         assert!(plan_levels([0.0, 1.0], &Levels::Count(0)).is_err());
         assert!(plan_levels([0.0, 1.0], &Levels::Step(0.0)).is_err());
         assert!(plan_levels([0.0, 1.0], &Levels::Step(f64::NAN)).is_err());
@@ -1180,7 +1108,7 @@ mod tests {
     #[test]
     fn widths_and_gaps_of_rectangles_are_their_sides_apart() {
         let strip = [rect(0.0, 0.0, 10.0, 0.4)];
-        let n = narrow_stretches(&strip, Side::Material, 0.8, 0.05, 1e-9).unwrap();
+        let n = narrow_stretches(&kernel(), &strip, Side::Material, 0.8, 0.05, 1e-9).unwrap();
         assert!(!n.is_empty());
         for s in &n {
             assert!((s.min_width - 0.4).abs() < 1e-9, "{s:?}");
@@ -1188,11 +1116,13 @@ mod tests {
         let long: f64 = n.iter().map(|s| s.length).sum();
         assert!(long > 19.0, "{long}");
         let block = [rect(0.0, 0.0, 10.0, 5.0)];
-        assert!(narrow_stretches(&block, Side::Material, 0.8, 0.05, 1e-9)
-            .unwrap()
-            .is_empty());
+        assert!(
+            narrow_stretches(&kernel(), &block, Side::Material, 0.8, 0.05, 1e-9)
+                .unwrap()
+                .is_empty()
+        );
         let pair = [rect(0.0, 0.0, 5.0, 5.0), rect(5.2, 0.0, 10.0, 5.0)];
-        let g = narrow_stretches(&pair, Side::Gap, 0.4, 0.05, 1e-9).unwrap();
+        let g = narrow_stretches(&kernel(), &pair, Side::Gap, 0.4, 0.05, 1e-9).unwrap();
         assert_eq!(g.len(), 2, "{g:?}");
         for s in &g {
             assert!(
@@ -1206,7 +1136,7 @@ mod tests {
             assert!(n.iter().all(|b| a.same_place(b, 0.4)), "{n:?}");
         }
         let comb = [rect(0.0, 0.0, 0.4, 5.0), rect(2.0, 0.0, 2.4, 5.0)];
-        let c = narrow_stretches(&comb, Side::Material, 0.8, 0.05, 1e-9).unwrap();
+        let c = narrow_stretches(&kernel(), &comb, Side::Material, 0.8, 0.05, 1e-9).unwrap();
         let (left, right): (Vec<&Narrow>, Vec<&Narrow>) = c.iter().partition(|s| s.at.x < 1.0);
         assert!(!left.is_empty() && !right.is_empty(), "{c:?}");
         assert!(left
@@ -1247,18 +1177,18 @@ mod tests {
     fn a_ledge_reaches_past_the_section_below_by_its_depth() {
         let upper = [rect(0.0, 0.0, 4.0, 1.0)];
         let lower = [rect(0.0, 0.0, 1.0, 1.0)];
-        let r = reach_beyond(&upper, &lower, 0.1, 0.01, 1e-9).unwrap();
+        let r = reach_beyond(&kernel(), &upper, &lower, 0.1, 0.01, 1e-9).unwrap();
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(
             (r[0].distance - 3.0).abs() < 0.01 && (r[0].at.x - 4.0).abs() < 0.01,
             "{r:?}"
         );
-        assert!(reach_beyond(&lower, &lower, 0.1, 0.01, 1e-9)
+        assert!(reach_beyond(&kernel(), &lower, &lower, 0.1, 0.01, 1e-9)
             .unwrap()
             .is_empty());
-        assert!(reach_beyond(&upper, &[], 0.1, 0.01, 1e-9)
+        assert!(reach_beyond(&kernel(), &upper, &[], 0.1, 0.01, 1e-9)
             .unwrap()
             .is_empty());
-        assert!(narrow_stretches(&upper, Side::Material, f64::NAN, 0.1, 1e-9).is_err());
+        assert!(narrow_stretches(&kernel(), &upper, Side::Material, f64::NAN, 0.1, 1e-9).is_err());
     }
 }

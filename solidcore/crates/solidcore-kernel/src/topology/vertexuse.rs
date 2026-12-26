@@ -61,6 +61,9 @@
 //!   periods back to the guess's side (the seam wrap of `face::p1`, WR-491), so a face
 //!   that ends on its seam keeps its vertices, and the trims moved onto them
 //!   (`sm_FixUVTrimCurves`), in its domain.
+//! - **Not upstream: a vertex near a pole that does not hold it (#34987).** `ComputeUVSector`
+//!   takes a vertex for the pole only when the pole is within the vertex's tolerance of its foot
+//!   ([`is_clear_of_pole`]).
 //! - **`IsKindOf(SmFilletVertex_TYPE)`** in `HasVertexFaceGap` is always false for a
 //!   vertex use (`SmFilletVertex` derives from `SmVertex`) and is dropped.
 //! - **Notify.** The vertex use part (clearing the cached gaps) is applied to the
@@ -109,6 +112,7 @@ use crate::math::{rad_to_deg, Point3, Vec3, EFF_ZERO_DEG, EFF_ZERO_PARAM, PI};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
+use crate::surface::surface::p5::{SS_UMAX, SS_UMIN, SS_VMAX, SS_VMIN};
 use crate::surface::surface::p7::drop_vectors_at;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
@@ -742,6 +746,73 @@ pub fn init_vertex_face_gap(b: &mut Brep, vu: VertexuseId) -> Result<()> {
 
 // ---- unported callees -------------------------------------------------------------------
 
+/// Not upstream: where the trims of edge vertex use `vu`'s edge use and of the previous edge use
+/// meet on a singular side of their face's surface (a sphere's pole, a cone's apex, a side
+/// collapsed to a point), the start of the edge use's trim: a point of the face. That is where the
+/// two trim ends are apart in the surface's parameters
+/// only along a direction in which both are singular (`Surface::is_singularity` within the
+/// vertex's tolerance), as the loop check reads the same jump as closed (`check_loop`, tests 1
+/// and 2). Every point of such a side is the same point, so the vertex's foot there
+/// ([`compute_uv_point`]) has nothing to choose the parameter along the side by, and lies
+/// outside the face's range when the vertex is a hair off the side away from the face. `None`
+/// for a loop vertex use, a use without both trims, where the two ends meet in the parameters
+/// (within `1000 * EFF_ZERO_PARAM`, as `compute_uv_point`'s seam test), and where the vertex is
+/// farther from the surface's point at the trim end than the vertex's and the face's tolerances,
+/// the reach [`compute_uv_point`] accepts a foot at: the foot then decides.
+///
+/// # Errors
+///
+/// [`SolidError::NotFound`] for a dangling id; those of the trims' ends and of
+/// `Surface::is_singularity`.
+pub(crate) fn uv_on_singular_side(
+    k: &Kernel,
+    b: &mut Brep,
+    vu: VertexuseId,
+) -> Result<Option<Point2>> {
+    let Some(eu) = edgeuse(b, vu)? else {
+        return Ok(None);
+    };
+    let Some(prev) = b.edgeuse(eu)?.cw else {
+        return Ok(None);
+    };
+    if eu1::uv_trim_curve(b, eu)?.0.is_none() || eu1::uv_trim_curve(b, prev)?.0.is_none() {
+        return Ok(None);
+    }
+    let Some(f) = eu1::face(b, eu)? else {
+        return Ok(None);
+    };
+    let Some(v) = vertex(b, vu)? else {
+        return Ok(None);
+    };
+    let tol = b.vertex(v)?.tolerance;
+    let this_uv = crate::topology::trimming_tools::edge_uv_extremes(k, b, eu)?.start;
+    let prev_uv = crate::topology::trimming_tools::edge_uv_extremes(k, b, prev)?.end;
+    let meet = EFF_ZERO_PARAM * 1000.0;
+    let (du, dv) = ((this_uv.x - prev_uv.x).abs(), (this_uv.y - prev_uv.y).abs());
+    if du <= meet && dv <= meet {
+        return Ok(None);
+    }
+    let Some(surface) = b.face(f)?.surface.as_ref() else {
+        return Ok(None);
+    };
+    let this_dir = surface.is_singularity(k, this_uv, tol, false)?.direction;
+    let prev_dir = surface.is_singularity(k, prev_uv, tol, false)?.direction;
+    let has = |d: SurfParamType, along: SurfParamType| d == along || d == SurfParamType::Both;
+    let along_u = dv <= meet && has(this_dir, SurfParamType::U) && has(prev_dir, SurfParamType::U);
+    let along_v = du <= meet && has(this_dir, SurfParamType::V) && has(prev_dir, SurfParamType::V);
+    if !(along_u || along_v) {
+        return Ok(None);
+    }
+    // the trim end stands for the vertex only where the vertex is there: within the tolerance
+    // `compute_uv_point` accepts its foot at (the vertex's and the face's)
+    let reach = tol + face_tolerance(b, f)?;
+    let point = b.vertex(v)?.point;
+    let Some(surface) = b.face(f)?.surface.as_ref() else {
+        return Ok(None);
+    };
+    Ok((surface.evaluate_point(k, this_uv)?.distance(point) <= reach).then_some(this_uv))
+}
+
 /// `pFace->GetUVDomain()` (unit `topology.face_p2`).
 fn face_uv_domain(b: &Brep, f: FaceId) -> Result<Extent2d> {
     crate::topology::face::p2::uv_domain(b, f)
@@ -1118,6 +1189,44 @@ fn is_singularity(
             Ok((r.singular, r.direction))
         }
     }
+}
+
+/// Not upstream (#34987): whether a vertex of `tolerance` whose foot on `surface` is at `uv`
+/// has that foot farther than `tolerance` from every pole the surface has in the singular
+/// direction `direction`. [`is_singularity`]
+/// also takes a point for the pole when its circle round the pole is under
+/// [`ZONE_TOL_3D`] of the surface's length: on a cone with a slant of 25, up to 4e-5 from the
+/// apex. A vertex there that does not hold the apex has a definite angle, and the sector of
+/// two arcs that meet at it is theirs, not the directions a pole takes them for. A surface
+/// with no pole on those sides (a nearly degenerate corner) is never clear of one.
+fn is_clear_of_pole(
+    k: &Kernel,
+    surface: &Surface,
+    direction: SurfParamType,
+    uv: Point2,
+    tolerance: f64,
+) -> Result<bool> {
+    let sides = match direction {
+        SurfParamType::U => [(SS_VMIN, 1), (SS_VMAX, 3)],
+        SurfParamType::V => [(SS_UMIN, 0), (SS_UMAX, 2)],
+        _ => return Ok(false),
+    };
+    // (a failing evaluation shows no pole, as in `IsSingularity`)
+    let Some(found) = ignored(surface.get_singularities(k, true, false))? else {
+        return Ok(false);
+    };
+    let Some(poles) = found.pole_points else {
+        return Ok(false);
+    };
+    let Some(foot) = ignored(surface.evaluate_point(k, uv))? else {
+        return Ok(false);
+    };
+    let mut poles = sides
+        .iter()
+        .filter(|&&(side, _)| u64::from(found.singular) & side != 0)
+        .filter_map(|&(_, i)| poles.get(i))
+        .peekable();
+    Ok(poles.peek().is_some() && poles.all(|pole| foot.distance(*pole) > tolerance))
 }
 
 /// `pSurface->IsOnSeam(uv, NULL, &eSeamDir, ...)` (virtual: the plane override, the
@@ -1832,11 +1941,14 @@ fn uv_sector_in<B: SectorBrep>(
                 end_tan = -end_tan;
             }
 
+            let vertex_tol = b.vertex(v)?.tolerance;
             let surface = or_give_up!(b.surface(f))?;
 
             // IsBegVertexUV on a Surface Singularity
-            let (on_pole, singular_dir) =
+            let (near_pole, singular_dir) =
                 is_singularity(k, surface, io.beg_edge_uv_point, APPROX_TOL_3D)?;
+            let on_pole = near_pole
+                && !is_clear_of_pole(k, surface, singular_dir, io.beg_edge_uv_point, vertex_tol)?;
             io.vertex_on_pole = on_pole;
             if on_pole {
                 // Find DegenParam for BegEdge and EndEdge (statuses ignored)
@@ -2238,6 +2350,93 @@ pub fn notify(
 mod tests {
     use super::*;
     use crate::error::SM_ERR_NULL_POINTER;
+
+    /// #34987: 2e-5 below the apex of a cone with a slant of 25 `IsSingularity` says pole, and
+    /// a vertex of tolerance 1e-5 there is clear of it; one of 3e-5 holds it, and so does one
+    /// on it. A direction the cone has no pole in is never clear of one.
+    #[test]
+    fn a_vertex_beside_an_apex_is_clear_of_the_pole_beyond_its_tolerance() {
+        let k = Kernel::default();
+        let mut cone = crate::surface::cone::Cone::new_bounded(
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            15.0,
+            0.0,
+            0.0,
+            360.0,
+            20.0,
+            false,
+            false,
+            false,
+        );
+        cone.make_nurb(&k).unwrap();
+        let surface = Surface::from(cone);
+        let apex = Point3::new(0.0, 0.0, 20.0);
+        let beside = apex + Vec3::new(1.5e-5, 0.0, -2e-5);
+        let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+        let uv = Point2::new(domain.min().x, domain.max().y - 2e-5);
+        assert!(surface.evaluate_point(&k, uv).unwrap().distance(beside) < 1e-12);
+        let (near, direction) = is_singularity(&k, &surface, uv, APPROX_TOL_3D).unwrap();
+        assert!(near && direction == SurfParamType::U, "{direction:?}");
+        let clear =
+            |direction, uv, tol| is_clear_of_pole(&k, &surface, direction, uv, tol).unwrap();
+        let on_apex = Point2::new(uv.x, domain.max().y);
+        assert!(clear(direction, uv, 1e-5));
+        assert!(!clear(direction, uv, 3e-5));
+        assert!(!clear(direction, on_apex, 1e-5));
+        assert!(!clear(SurfParamType::V, uv, 1e-5));
+    }
+
+    /// [`uv_on_singular_side`] at a sphere's pole, where the seam's two uses meet on the pole
+    /// side a period apart: the edge use's trim start while the vertex lies within the vertex's
+    /// and the face's tolerances of the surface's point there (on the pole, a hair off it, just
+    /// inside that reach), `None` beyond it (just outside, far outside), where the vertex's foot
+    /// decides. The vertex is moved on the B-rep itself, along the sphere at the pole.
+    #[test]
+    fn a_pole_vertex_takes_its_trim_end_only_within_its_reach() {
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_sphere(&mut k, Point3::ZERO, 5.0).unwrap();
+        let vus: Vec<VertexuseId> = b.vertexuses().ids().collect();
+        for &vu in &vus {
+            // the trims, made where the primitive does not carry them
+            let _ = compute_uv_point(&k, &mut b, vu, true);
+        }
+        let mut found = None;
+        for &vu in &vus {
+            if let Some(uv) = uv_on_singular_side(&k, &mut b, vu).unwrap() {
+                found = Some((vu, uv));
+                break;
+            }
+        }
+        let (vu, trim_start) = found.expect("a pole vertex whose trims meet on the pole side");
+        let v = vertex(&b, vu).unwrap().unwrap();
+        let eu = edgeuse(&b, vu).unwrap().unwrap();
+        let f = eu1::face(&b, eu).unwrap().unwrap();
+        let surface = b.face(f).unwrap().surface.clone().unwrap();
+        let pole = surface.evaluate_point(&k, trim_start).unwrap();
+        let reach = b.vertex(v).unwrap().tolerance + face_tolerance(&b, f).unwrap();
+        // along the sphere at the pole: square to the radius there
+        let normal = pole / pole.length();
+        let side = Vec3::new(1.0, 0.0, 0.0) - normal * normal.x;
+        let side = side / side.length();
+        for (d, kept) in [
+            (0.0, true),
+            (1e-11, true),
+            (0.9 * reach, true),
+            (1.1 * reach, false),
+            (1000.0 * reach, false),
+        ] {
+            b.vertex_mut(v).unwrap().point = pole + side * d;
+            let got = uv_on_singular_side(&k, &mut b, vu).unwrap();
+            if kept {
+                assert_eq!(got, Some(trim_start), "{d:e} off the pole, reach {reach:e}");
+            } else {
+                assert_eq!(got, None, "{d:e} off the pole, reach {reach:e}");
+            }
+        }
+    }
 
     #[test]
     fn cancellation_status_ignored_preserves_control_errors() {
