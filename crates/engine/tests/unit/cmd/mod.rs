@@ -198,6 +198,11 @@ pub(crate) mod parts {
     #[path = "parts_library_tests.rs"]
     mod library_tests;
 }
+#[path = "."]
+pub(crate) mod print_layers {
+    #[path = "print_layers_tests.rs"]
+    mod tests;
+}
 pub(crate) mod render {
     mod light_union_tests;
 }

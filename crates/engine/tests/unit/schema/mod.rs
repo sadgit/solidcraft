@@ -418,6 +418,13 @@ pub(crate) mod point_cloud {
     mod tests;
 }
 #[path = "."]
+pub(crate) mod print_layers {
+    #[allow(unused_imports)]
+    pub use solidcraft_engine::schema::print_layers::*;
+    #[path = "print_layers_tests.rs"]
+    mod tests;
+}
+#[path = "."]
 pub(crate) mod render_bindings {
     #[allow(unused_imports)]
     pub use solidcraft_engine::schema::render_bindings::*;

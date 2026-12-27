@@ -2453,6 +2453,28 @@ pub fn section_measure(_body: &Body, _plane: &Plane, _tolerance: f64) -> Result<
     refused("section measure")
 }
 
+/// `body`'s sections by planes parallel to `plane`, measured, and where each island starts.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn slices_along(
+    _body: &Body,
+    _plane: &Plane,
+    _levels: &solidcraft_kernel_api::SliceLevels,
+    _tolerance: f64,
+    _level_tolerance: f64,
+) -> Result<solidcraft_kernel_api::Slices> {
+    refused("body sections")
+}
+
+/// The least width of `regions`' material under `limit`.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn thinnest_material(_regions: &[Region2], _limit: f64, _step: f64, _tolerance: f64) -> Result<Option<f64>> {
+    refused("thinnest material")
+}
+
 /// Planar regions `a` combined with `b` by `op`.
 ///
 /// # Errors

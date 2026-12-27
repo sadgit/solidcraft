@@ -174,6 +174,68 @@ pub fn section_measure(body: &Body, plane: &Plane, tolerance: f64) -> Result<Vec
     })
 }
 
+/// `body`'s sections by planes parallel to `plane` at `levels`, measured, and where each island
+/// starts. solidcore's ([`solidcore_ops::prism::slices_along`]).
+pub fn slices_along(
+    body: &Body,
+    plane: &Plane,
+    levels: &solidcraft_kernel_api::SliceLevels,
+    tolerance: f64,
+    level_tolerance: f64,
+) -> Result<solidcraft_kernel_api::Slices> {
+    use solidcore_ops::prism::Levels;
+    use solidcraft_kernel_api::SliceLevels;
+    let levels = match levels {
+        SliceLevels::Count(n) => Levels::Count(*n),
+        SliceLevels::Step(step) => Levels::Step(*step),
+        SliceLevels::At(at) => Levels::At(at.clone()),
+    };
+    let form = body.ops_body_result("body sections", || KernelError::Invalid("sections along a direction need an exact body".into()))?;
+    let (ops, _) = &*form;
+    crate::guard("body sections", || {
+        let found =
+            solidcore_ops::prism::slices_along(ops, plane, &levels, tolerance, level_tolerance).map_err(|e| plane_read_error("body sections", e))?;
+        Ok(solidcraft_kernel_api::Slices {
+            span: found.span,
+            slices: found
+                .slices
+                .into_iter()
+                .map(|s| solidcraft_kernel_api::Slice {
+                    level: s.level,
+                    band: s.band,
+                    regions: s.regions,
+                    area: s.area.value,
+                    area_bound: s.area.bound,
+                    perimeter: s.perimeter.value,
+                    perimeter_bound: s.perimeter.bound,
+                    loops: s.loops,
+                })
+                .collect(),
+            starts: found
+                .starts
+                .into_iter()
+                .map(|t| solidcraft_kernel_api::IslandStart {
+                    slice: t.slice,
+                    region: t.region,
+                    level: t.level.value,
+                    level_bound: t.level.bound,
+                    point: t.point,
+                })
+                .collect(),
+        })
+    })
+}
+
+/// The least width of `regions`' material under `limit`, or `None`. solidcore's
+/// ([`solidcore_ops::prism::narrow_stretches`]).
+pub fn thinnest_material(regions: &[Region2], limit: f64, step: f64, tolerance: f64) -> Result<Option<f64>> {
+    crate::guard("thinnest material", || {
+        let found = solidcore_ops::prism::narrow_stretches(regions, solidcore_ops::prism::Side::Material, limit, step, tolerance)
+            .map_err(|e| plane_read_error("thinnest material", e))?;
+        Ok(found.iter().map(|n| n.min_width).reduce(f64::min))
+    })
+}
+
 /// Whether `a` and `b` share area, by `eps`; `None` where that is not decided. solidcore's
 /// ([`solidcore_ops::prism::regions_overlap`]).
 #[must_use]

@@ -90,6 +90,67 @@ pub struct SectionRegion {
     pub holes: usize,
 }
 
+/// Where the planes of [`Regions::slices_along`] lie, as levels along the plane's normal (mm).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SliceLevels {
+    /// One plane at the middle of each of this many equal bands across the body.
+    Count(usize),
+    /// One plane at the middle of each band this thick, from the body's lowest level up. The
+    /// last band ends at the body's highest level.
+    Step(f64),
+    /// These levels, in increasing order.
+    At(Vec<f64>),
+}
+
+/// One plane's section of a body, measured ([`Regions::slices_along`]): each value with the bound
+/// the kernel proves on it, as [`SectionRegion`]'s are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slice {
+    /// The plane's level along the normal (mm).
+    pub level: f64,
+    /// The lower and upper level of the band it stands for (mm).
+    pub band: [f64; 2],
+    /// The section's regions (islands) in the plane's coordinates.
+    pub regions: Vec<Region2>,
+    /// The section's area (mm²).
+    pub area: f64,
+    /// The bound on [`Slice::area`].
+    pub area_bound: f64,
+    /// The length of every loop, outer and hole (mm).
+    pub perimeter: f64,
+    /// The bound on [`Slice::perimeter`].
+    pub perimeter_bound: f64,
+    /// How many loops it has, outer loops and holes.
+    pub loops: usize,
+}
+
+/// Where an island starts ([`Regions::slices_along`]): a region of a slice that shares no area
+/// with the slice below it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IslandStart {
+    /// The slice the island is first seen in.
+    pub slice: usize,
+    /// Its region in that slice.
+    pub region: usize,
+    /// The level it starts at (mm).
+    pub level: f64,
+    /// The bound on [`IslandStart::level`].
+    pub level_bound: f64,
+    /// The middle of its lowest section found, at that level, in the world.
+    pub point: Vec3,
+}
+
+/// A body's sections along a plane's normal ([`Regions::slices_along`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slices {
+    /// The body's lowest and highest level along the normal (mm).
+    pub span: [f64; 2],
+    /// Each plane's section, lowest first.
+    pub slices: Vec<Slice>,
+    /// Each island's start, by the slice it is first seen in.
+    pub starts: Vec<IslandStart>,
+}
+
 /// A kernel's planar region operations.
 pub trait Regions: Backend {
     /// `a` combined with `b` by `op`, exactly: every boundary of the result is a piece of a
@@ -150,6 +211,24 @@ pub trait Regions: Backend {
     /// exact boundary, in [`Regions::plane_section_regions`]'s order: none where the plane does
     /// not cut the body. Errors as there, and for a region that is not measured.
     fn section_measure(&self, body: &Self::Form, plane: &Plane, tolerance: f64) -> Result<Vec<SectionRegion>, Self::Error>;
+
+    /// `body`'s sections by planes parallel to `plane` at `levels`, each measured, and where each
+    /// island starts, placed within `level_tolerance` or as closely as the sections below it are
+    /// read. Errors as [`Regions::plane_section_regions`] at any level, and for levels that are
+    /// not finite, positive and increasing, or too many.
+    fn slices_along(
+        &self,
+        body: &Self::Form,
+        plane: &Plane,
+        levels: &SliceLevels,
+        tolerance: f64,
+        level_tolerance: f64,
+    ) -> Result<Slices, Self::Error>;
+
+    /// The least width of `regions`' material under `limit`, read at boundary samples about `step`
+    /// apart: a wall between two facing sides, or a wedge sharper than 60°, not the corner of a
+    /// wide region. `None` where no width is under `limit`.
+    fn thinnest_material(&self, regions: &[Region2], limit: f64, step: f64, tolerance: f64) -> Result<Option<f64>, Self::Error>;
 
     /// Whether `a` and `b` share area, by `eps`; `None` where that is not decided.
     fn regions_overlap(&self, a: &Region2, b: &Region2, eps: f64) -> Option<bool>;
