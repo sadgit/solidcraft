@@ -1,7 +1,6 @@
 use serde_json::json;
 
 use super::{PrintLayers, PrintLayersParams};
-use crate::Session;
 use crate::schema::tests::{assert_keys, conforms};
 use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 
@@ -43,7 +42,7 @@ fn print_layers_replies_match_its_output_schema() {
     let schema = output_schema_for::<PrintLayers>();
     let schema = schema.as_value();
     for p in [json!({}), json!({"print_direction": "X", "layer_height_mm": 0.5, "walls": 3})] {
-        let mut s = Session { param_check: ParamCheck::Warn, ..Session::default() };
+        let mut s = crate::schema::tests::session_at(ParamCheck::Warn);
         s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 10, "body_name": "Part"})).unwrap_or_else(|e| panic!("{e}"));
         s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 7, "corner": [10, 0, 3], "operation": "join"}))
             .unwrap_or_else(|e| panic!("{e}"));
