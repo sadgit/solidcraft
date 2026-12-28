@@ -1,0 +1,1 @@
+exchange: a ball with a corner cut out, scaled by a factor for each axis, keeps its round face on a STEP import, where a rounding put the cut a whole turn from the rest of the face and the body came in open (#42952)

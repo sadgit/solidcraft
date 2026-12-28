@@ -2943,6 +2943,24 @@ fn round_trip_spheres_with_faces_cut_or_joined_into_them() {
     round_trip(&joined);
 }
 
+/// #42952: a ball with a corner cut out, scaled by a factor for each axis, has a spline for its
+/// round face. Read back, the cut could be put a whole turn from the rest of the face, by a
+/// rounding: the face was left out, and the body came in open with no volume.
+#[test]
+fn round_trip_balls_with_a_corner_cut_out_scaled_unevenly() {
+    for (radius, factors) in [(19.387, [1.0, 1.05, 1.0]), (10.0, [1.05, 1.0, 1.0]), (19.387, [1.05, 1.0, 1.0]), (20.0, [1.05, 1.0, 1.0])] {
+        let far = -2.0 * radius;
+        let corner = box_solid(Vec3::new(far, far, far), Vec3::ZERO).unwrap();
+        let cut = boolean(&sphere(Vec3::ZERO, radius).unwrap(), &corner, BoolOp::Cut).unwrap().unwrap();
+        let [x, y, z] = factors;
+        let scaled = crate::transform_matrix(&cut, [[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+        let read = round_trip(&scaled);
+        let expected = 7.0 / 6.0 * std::f64::consts::PI * radius * radius * radius * x * y * z;
+        let volume = measure(&read.bodies[0].body).unwrap().volume;
+        assert!(rel(volume, expected) < 1e-6, "radius {radius}, {factors:?}: {volume}, {expected} expected");
+    }
+}
+
 /// A ball joined to a block with its centre on one of the block's edges keeps the part of it that
 /// stands out through a STEP round trip (#31934): three quarters of the ball, or five eighths on
 /// the lower edge of a 45 degree chamfer. One or both poles of its sphere lie on the block's faces

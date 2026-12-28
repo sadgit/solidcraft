@@ -5014,6 +5014,82 @@ fn a_slice_from_pole_to_pole_keeps_its_width_in_a_box_of_the_whole_period() {
     }
 }
 
+/// A ball with a corner cut out, half a turn round from its seam, on a surface no box is given
+/// for (#42952: a spline face read from STEP). From the pole the seam ends at, the cut is as near
+/// one way round as the other, and rounding decided: the cut then lay a whole turn from the rest
+/// of the face, off the surface's range.
+#[test]
+fn a_cut_half_a_turn_from_the_seam_stays_within_one_turn_without_a_box() {
+    let radius = 15.;
+    let sphere = Surface::Sphere {
+        frame: about_z([0.; 3], false),
+        radius,
+    };
+    // (the trims are given, so the edges' curves are never read)
+    let curve = Curve::Line {
+        start: [0., 0., -radius],
+        end: [0., 0., radius],
+    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve2::Spline {
+        knots: vec![0., 0., 1., 1.],
+        points: vec![a, b],
+    };
+    let low = -FRAC_PI_2;
+    let seam = line([0., low], [0., FRAC_PI_2]);
+    // a rounding short of half a turn from the seam, at it, and past it
+    for start in [PI - 1e-12, PI, PI + 1e-12] {
+        for turn in [-TAU, 0., TAU] {
+            let (from, to) = (start + turn, start + FRAC_PI_2 + turn);
+            let up = line([from, low], [from, 0.]);
+            let along = line([from, 0.], [to, 0.]);
+            let down = line([to, 0.], [to, low]);
+            let part = |edge: u32, forward, given| EdgeUse {
+                edge,
+                curve: &curve,
+                interval: [0., 1.],
+                forward,
+                tolerance: 2e-5,
+                given: Some(given),
+            };
+            let l = vec![
+                part(0, true, &seam),
+                part(0, false, &seam),
+                part(1, true, &up),
+                part(2, true, &along),
+                part(3, true, &down),
+            ];
+            for first in 0..l.len() {
+                let mut l = l.clone();
+                l.rotate_left(first);
+                let case = format!("the cut from {from}, from use {first}");
+                let loops = std::slice::from_ref(&l);
+                let pcs = &pcurves_within(&sphere, loops, 2e-5, None).unwrap()[0];
+                // (straight trims: the loop is the polygon through their ends)
+                let ring: Vec<[f64; 2]> = (l.iter().zip(pcs))
+                    .flat_map(|(u, c)| {
+                        let ts = if u.forward { [0., 1.] } else { [1., 0.] };
+                        ts.map(|t| eval(c, t).unwrap())
+                    })
+                    .collect();
+                let (lo, hi) = (ring.iter())
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| {
+                        (a.min(q[0]), b.max(q[0]))
+                    });
+                assert!((hi - lo - TAU).abs() < 1e-9, "{case}: {lo} to {hi}");
+                let area = (ring.iter().zip(ring.iter().cycle().skip(1)))
+                    .map(|(p, q)| 0.5 * (p[0] * q[1] - q[0] * p[1]))
+                    .sum::<f64>();
+                // the whole (u, v) box less the cut's
+                let want = TAU * PI - FRAC_PI_2 * FRAC_PI_2;
+                assert!(
+                    (area - want).abs() < 1e-9,
+                    "{case}: area {area}, not {want}"
+                );
+            }
+        }
+    }
+}
+
 /// Half a sphere between two meridians half a turn apart, with only one of the four ends on a
 /// pole and the others 7e-5 beside it (#29854: a box corner off the axis both ways). At the pole
 /// that no end is on, either whole turn joins the meridians as well: the one that turns the loop

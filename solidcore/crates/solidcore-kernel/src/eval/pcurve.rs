@@ -364,8 +364,8 @@ pub fn pcurves(
 /// the loop takes the jumps whose extent in that parameter is nearest the box's. Two meridians
 /// a three-quarter turn apart bound a quarter of a sphere or three quarters of it; the loop alone
 /// can't tell which, the box can. A box as wide as the whole period can't either, as a face has
-/// after its surface is made a spline: there the loop takes the jumps that turn it
-/// counter-clockwise and keep it within one period.
+/// after its surface is made a spline: there, and where no box is given, the loop takes the jumps
+/// that turn it counter-clockwise and keep it within one period.
 pub fn pcurves_within(
     surface_record: &Surface,
     loops: &[Vec<EdgeUse<'_>>],
@@ -2201,9 +2201,12 @@ impl On {
                 // and says nothing of how wide the face is. There a loop misfits only by what
                 // it runs past one period. Measured against the box's width, a face of less
                 // than half a turn between two poles came out one period too wide (#42759).
+                // No box says as little: a cut half a turn from a seam both of whose uses run
+                // pole to pole was put on either side of it by rounding, one of them past the
+                // period (#42952).
                 // By the curves, not their control points, which can lie past the period though
                 // the curve does not.
-                let whole = width.is_some_and(|w| steps(period - w) == 0);
+                let whole = width.is_none_or(|w| steps(period - w) == 0);
                 let extents: Vec<[f64; 2]> = if whole {
                     (uses.iter())
                         .map(|(c, _)| curve_extent(c, d, 1e-7 * period))
