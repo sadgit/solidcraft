@@ -3691,3 +3691,137 @@ fn section_follow_and_pivot_offer_their_picks_while_they_wait() {
         assert_eq!(offered(&h), (vec![], false), "target {target}: nothing waits any more");
     }
 }
+
+/// The window's own plane on XY, `offset` along it, with the Cut areas list open.
+fn cut_areas(h: &mut Harness, offset: &str) {
+    // Tall enough for the whole list.
+    h.call("ui.resize", json!({"width": 1600, "height": 1400}));
+    h.app.session.selection = vec![solidcraft_engine::Sel::Plane { name: "XY".into(), feature: None }];
+    h.app.start("inspect.section");
+    move_cut(h, offset);
+    click(h, "dialog:section:Cut areas");
+}
+
+fn move_cut(h: &mut Harness, to: &str) {
+    let Some(crate::dialogs::Kind::Section { offset, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("Section Analysis is open") };
+    *offset = to.into();
+    h.frames(2);
+}
+
+fn painted(h: &Harness) -> Vec<String> {
+    let text = |s: &egui::epaint::ClippedShape| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None };
+    h.shapes.iter().filter_map(text).collect()
+}
+
+/// How often the window shows `text`.
+fn times(h: &Harness, text: &str) -> usize {
+    painted(h).iter().filter(|t| *t == text).count()
+}
+
+/// #34014's block, 60 × 40 × 25 with a hole of radius 8 along Z (a cut of 2400 - 64π mm², 200 + 16π mm
+/// round), and a cube of 10 beside it.
+fn block_and_cube(h: &mut Harness) {
+    h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 25, "corner": [0, 0, 0], "body_name": "Block"})).unwrap();
+    h.app.run("solid.cylinder", json!({"base": [30, 20, 0], "radius": 8, "height": 25, "operation": "cut", "targets": ["Block"]})).unwrap();
+    let cube = json!({"length": 10, "width": 10, "height": 10, "corner": [100, 0, 0], "body_name": "Cube", "operation": "new_body"});
+    h.app.run("solid.box", cube).unwrap();
+}
+
+/// Cut areas (#34014): the bodies the window's plane cuts, with the total. The numbers go with the
+/// plane, and those of the plane before are never shown as this one's.
+#[test]
+fn cut_areas_follow_the_plane_of_the_window() {
+    use crate::dialogs::section::areas;
+    let mut h = harness();
+    block_and_cube(&mut h);
+    let undo = h.app.session.undo.len();
+    cut_areas(&mut h, "-3 mm");
+    areas::settle(&mut h);
+    for text in ["2198.94 mm²", "Perimeter 250.27 mm", "100.00 mm²", "Perimeter 40.00 mm", "2298.94 mm²"] {
+        assert_eq!(times(&h, text), 1, "{text}: {:?}", painted(&h));
+    }
+
+    // Above the cube. Until the answer is in, no number is shown.
+    let held = areas::hold(&h);
+    let lock = held.lock().unwrap();
+    move_cut(&mut h, "-15 mm");
+    assert!(!areas::measuring(&h), "a plane that has only just moved is not measured yet");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    h.frames(2);
+    assert!(areas::measuring(&h));
+    assert!(times(&h, "Updating") > 0 && !painted(&h).iter().any(|t| t.contains("mm²")), "{:?}", painted(&h));
+    drop(lock);
+    areas::settle(&mut h);
+    assert_eq!((times(&h, "2198.94 mm²"), times(&h, "100.00 mm²")), (2, 0), "the block and the total: {:?}", painted(&h));
+
+    // A distance half typed gives no plane, and no numbers.
+    move_cut(&mut h, "-");
+    assert_eq!(times(&h, "No plane to measure yet"), 1, "{:?}", painted(&h));
+    assert!(!painted(&h).iter().any(|t| t.contains("mm²")), "{:?}", painted(&h));
+
+    // A hidden body is not cut, and a plane above both cuts nothing.
+    move_cut(&mut h, "-3 mm");
+    h.app.run("browser.visibility", json!({"items": ["Block"], "visible": false})).unwrap();
+    areas::settle(&mut h);
+    assert_eq!((times(&h, "2198.94 mm²"), times(&h, "100.00 mm²")), (0, 2), "{:?}", painted(&h));
+    move_cut(&mut h, "-30 mm");
+    areas::settle(&mut h);
+    assert_eq!(times(&h, "The plane cuts no visible body"), 1, "{:?}", painted(&h));
+    assert_eq!(h.app.session.undo.len(), undo + 1, "only hiding the body is a step: measuring changes nothing");
+}
+
+/// A click on a row of the cut areas lights its body, a second click lets it go, and closing the
+/// window stops the measuring and lights nothing.
+#[test]
+fn a_cut_area_row_lights_its_body() {
+    use crate::dialogs::section::areas;
+    let cube = solidcraft_engine::Sel::Body { name: "Cube".into() };
+    let mut h = harness();
+    block_and_cube(&mut h);
+    cut_areas(&mut h, "-3 mm");
+    areas::settle(&mut h);
+    assert!(!h.app.highlighted().contains(&cube));
+    click(&mut h, "dialog:list:area_Cube");
+    assert!(h.app.highlighted().contains(&cube), "{:?}", h.app.highlighted());
+    h.frames(30);
+    click(&mut h, "dialog:list:area_Cube");
+    assert!(!h.app.highlighted().contains(&cube), "{:?}", h.app.highlighted());
+    h.frames(30);
+    click(&mut h, "dialog:list:area_Cube");
+
+    let held = areas::hold(&h);
+    let lock = held.lock().unwrap();
+    move_cut(&mut h, "-4 mm");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    h.frames(2);
+    assert!(areas::measuring(&h));
+    h.app.dialog = None;
+    h.frames(2);
+    assert!(!areas::measuring(&h), "nobody waits for it");
+    assert!(!h.app.highlighted().contains(&cube));
+    drop(lock);
+}
+
+/// A body without exact faces stays in the list with the reason, and the total says it is left out.
+#[test]
+fn cut_areas_say_why_a_body_is_not_measured() {
+    use crate::dialogs::section::areas;
+    let mut h = harness();
+    block_and_cube(&mut h);
+    let dir = std::env::temp_dir().join(format!("solidcraft-cut-areas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stl = dir.join("tetra.stl");
+    let facet = |a: &str, b: &str, c: &str| format!("facet normal 0 0 0\nouter loop\nvertex {a}\nvertex {b}\nvertex {c}\nendloop\nendfacet\n");
+    let (o, x, y, z) = ("0 0 0", "10 0 0", "0 10 0", "0 0 10");
+    std::fs::write(&stl, format!("solid t\n{}{}{}{}endsolid t\n", facet(o, y, x), facet(o, x, z), facet(o, z, y), facet(x, y, z))).unwrap();
+    h.app.run("browser.visibility", json!({"items": ["Cube"], "visible": false})).unwrap();
+    h.app.run("file.insert_mesh", json!({"path": stl.to_string_lossy()})).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    cut_areas(&mut h, "-3 mm");
+    areas::settle(&mut h);
+    let text = painted(&h);
+    for want in ["Not measured", "Mesh body: it has no exact faces to measure", "Without the bodies that could not be measured"] {
+        assert!(text.iter().any(|t| t == want), "{want}: {text:?}");
+    }
+    assert_eq!(times(&h, "2198.94 mm²"), 2, "the block and the total: {text:?}");
+}

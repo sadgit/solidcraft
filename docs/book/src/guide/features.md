@@ -1002,6 +1002,11 @@ turned a quarter round where needed, so bodies whose cuts touch never look alike
 - **Face the View**, under Options, is off by default. With it on, picking a plane for a new cut
   hides the side towards you, so the cut face is in sight, whichever way the plane points. **Keep**
   still changes the side, and turning the view afterwards doesn't. The choice is remembered.
+- Open **Cut areas** to list the area and perimeter of every visible body the plane cuts, with the
+  total. The numbers come from the exact faces and follow the plane once it stands still. Click a
+  row to light its body. A mesh body or an open body is listed with the reason it has no area, and
+  is not in the total. With several planes, the list measures the whole of the plane being edited;
+  a slice is measured at its middle. A box has no list.
 - While a plane is on show, the view's status shows the section: the first plane on show and
   whether it is hatched. Click it to edit that plane; its × removes every plane.
 - Right-click a planar face and choose **Inspect › Section View**: the dialog starts on the face's plane,

@@ -3098,6 +3098,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             if *add && edit.is_none() && !boxed {
                 render(host, [section::apply_hint()]);
             }
+            section::areas::rows(app, d, host);
             saved_section_rows(app, d, host);
             if super::section_box::by_plane(&d.kind) {
                 enter |= section::pivot_rows(app, d, host);
@@ -3323,6 +3324,7 @@ fn measured_item_rows(app: &SolveApp, host: &mut impl ToolBody, keep: &Keep<'_>,
     let (mut chosen, mut hovered, mut acted) = (None, None, None);
     let lines = crate::tool_form::Accessory::Readouts {
         namespace: "measure",
+        value_label: None,
         secondary_label: None,
         wrapped: true,
         rows,
@@ -3363,6 +3365,7 @@ fn area_moment_rows(app: &SolveApp, host: &mut impl ToolBody, moments: &Value, d
             "measure_area_moment_values",
             crate::tool_form::Accessory::Readouts {
                 namespace: "measure_moment",
+                value_label: None,
                 secondary_label: dual.then(|| match crate::prefs::dual_measure_unit(app) {
                     "mm" => tr!("unit.mm.short"),
                     _ => tr!("unit.inch.short"),
@@ -3567,6 +3570,7 @@ fn measure_rows(
             "measure_results",
             crate::tool_form::Accessory::Readouts {
                 namespace: "measure",
+                value_label: None,
                 secondary_label,
                 // Keep both sets of offsets in the panel's own scroll area. A nested
                 // table below two face reports can shrink to just its column headings.
@@ -3618,6 +3622,7 @@ fn measure_circle_rows(app: &SolveApp, host: &mut impl ToolBody, keep: &Keep<'_>
     let (mut chosen, mut hovered, mut acted) = (None, None, None);
     let lines = crate::tool_form::Accessory::Readouts {
         namespace: "measure",
+        value_label: None,
         secondary_label: None,
         wrapped: true,
         rows,

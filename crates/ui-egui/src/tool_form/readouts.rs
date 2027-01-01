@@ -112,11 +112,13 @@ fn show_stacked(ui: &mut egui::Ui, namespace: &str, wrapped: bool, rows: &[Reado
     }
 }
 
+/// `labels`: what heads the values' column (`None`: Value), and the second one's (`None`: no such
+/// column).
 pub(super) fn show(
     ui: &mut egui::Ui,
     id: &str,
     namespace: &str,
-    secondary_label: Option<&str>,
+    [value_label, secondary_label]: [Option<&str>; 2],
     wrapped: bool,
     rows: &[Readout],
     events: &mut Events<'_>,
@@ -126,7 +128,7 @@ pub(super) fn show(
         return;
     }
     let primary_width = rows.iter().map(|entry| ui_kit::ContentWidth::label(ui, &entry.value)).fold(ui_kit::row_height(), f32::max);
-    let value_label = solidcraft_ui_text::tr_label("Value");
+    let value_label = value_label.unwrap_or_else(|| solidcraft_ui_text::tr_label("Value"));
     // With a button on its rows, the value takes no more room than it needs and leaves the rest to
     // the name, which tells the rows apart.
     let value_column = if secondary_label.is_none() && rows.iter().any(|entry| entry.action.is_some()) {

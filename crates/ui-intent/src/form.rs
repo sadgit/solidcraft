@@ -486,6 +486,8 @@ pub enum Accessory<'a> {
 
     Readouts {
         namespace: &'a str,
+        /// What heads the values' column (`None`: Value).
+        value_label: Option<&'a str>,
         secondary_label: Option<&'a str>,
         /// Rows stacked one under another, each wrapping to the width, instead of a table: for
         /// names too long to cut short (a refusal's faces).

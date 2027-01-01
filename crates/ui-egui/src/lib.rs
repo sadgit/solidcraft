@@ -1196,6 +1196,8 @@ pub struct SolveApp {
     pub(crate) thickness_measuring: Option<thickness_job::Measuring>,
     /// The kept measurements as the Measure window lists them ([`kept_measurements`]).
     kept_measurements: kept_measurements::Kept,
+    /// The cut areas the Section Analysis window lists ([`dialogs::section::areas`]).
+    pub(crate) section_areas: dialogs::section::areas::Areas,
     /// The drawing views being drawn on workers (see [`drawing_jobs`]).
     drawing_jobs: Vec<drawing_jobs::Drawing>,
     /// Check Drawing checking beside the window ([`drawing_check_job`]).
@@ -1872,6 +1874,7 @@ impl SolveApp {
             verifying: None,
             thickness_measuring: None,
             kept_measurements: Default::default(),
+            section_areas: Default::default(),
             drawing_jobs: Vec::new(),
             drawing_check: None,
             drawing_check_dropped: None,
@@ -5860,6 +5863,7 @@ impl SolveApp {
         } else if let Some(d) = &self.dialog {
             v.extend(d.highlighted(&self.session));
         }
+        v.extend(dialogs::section::areas::lit(self));
         v.extend(agent_chat::hovered_chip(self).iter().cloned());
         v.extend(agent_chat::model_changes_targets(self));
         v.extend(sketch_text::highlighted(self));
@@ -7124,6 +7128,7 @@ impl SolveApp {
         verify_job::tick(self);
         thickness_job::tick(self, ctx);
         kept_measurements::tick(self);
+        dialogs::section::areas::tick(self);
         drawing_check_job::tick(self, ctx);
         step_pmi_preview::tick(self, ctx);
         timeline::tick_import_checks(self, ctx);

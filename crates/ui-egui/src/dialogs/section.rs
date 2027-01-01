@@ -1,6 +1,7 @@
 //! Section Analysis builds one temporary frame from the same exact geometry as Construct.
 //! The picker, hover ghost and command all ask the same resolver. No construction features
 //! or names are made by an inspection.
+pub(crate) mod areas;
 pub(super) mod follow;
 
 use super::tool_body::{ToolBody, render};
